@@ -9,24 +9,33 @@ import {
 } from '../../database/schema/financial.js';
 import { HttpError } from '../../utils/http-error.js';
 import { getAccountCurrency } from '../../utils/account.js';
-import type { CreateAssetInput, UpdateAssetInput } from './assets.schemas.js';
-
-type AssetFilters = { category?: CreateAssetInput['category']; search?: string };
+import type { AssetFilters, CreateAssetInput, UpdateAssetInput } from './assets.schemas.js';
 
 function todayUtc() {
   return new Date().toISOString().slice(0, 10);
 }
 
-async function findOwnedAsset(userId: string, assetId: string, lock = false) {
-  const query = db
+function selectAsset(executor: Pick<typeof db, 'select'>, userId: string, assetId: string) {
+  return executor
     .select()
     .from(assets)
     .where(and(eq(assets.id, assetId), eq(assets.userId, userId), isNull(assets.archivedAt)))
     .limit(1);
-  const [asset] = lock ? await query.for('update') : await query;
+}
 
+function requireAsset(asset: typeof assets.$inferSelect | undefined) {
   if (!asset) throw new HttpError(404, 'ASSET_NOT_FOUND', 'Asset was not found');
   return asset;
+}
+
+async function lockAsset(transaction: Pick<typeof db, 'select'>, userId: string, assetId: string) {
+  const [asset] = await selectAsset(transaction, userId, assetId).for('update');
+  return requireAsset(asset);
+}
+
+export async function getAsset(userId: string, assetId: string) {
+  const [asset] = await selectAsset(db, userId, assetId);
+  return requireAsset(asset);
 }
 
 export async function listAssets(userId: string, filters: AssetFilters) {
@@ -79,12 +88,8 @@ export async function createAsset(userId: string, input: CreateAssetInput) {
   });
 }
 
-export async function getAsset(userId: string, assetId: string) {
-  return findOwnedAsset(userId, assetId);
-}
-
 export async function getAssetHistory(userId: string, assetId: string) {
-  await findOwnedAsset(userId, assetId);
+  await getAsset(userId, assetId);
   return db
     .select()
     .from(assetValuations)
@@ -94,49 +99,36 @@ export async function getAssetHistory(userId: string, assetId: string) {
 
 export async function updateAsset(userId: string, assetId: string, input: UpdateAssetInput) {
   return db.transaction(async (transaction) => {
-    const [asset] = await transaction
-      .select()
-      .from(assets)
-      .where(and(eq(assets.id, assetId), eq(assets.userId, userId), isNull(assets.archivedAt)))
-      .for('update')
-      .limit(1);
+    const asset = await lockAsset(transaction, userId, assetId);
 
-    if (!asset) throw new HttpError(404, 'ASSET_NOT_FOUND', 'Asset was not found');
-
-    const { currentValue, valuationDate, ...details } = input;
-    const currentValuationDate = currentValue === undefined ? undefined : valuationDate ?? todayUtc();
-    const updatesCurrentValue =
-      currentValue !== undefined &&
-      currentValuationDate !== undefined &&
-      shouldApplyValuation(asset.valuationDate, currentValuationDate);
+    const { currentValue, valuationDate = todayUtc(), ...details } = input;
+    const updatesCurrentValue = currentValue !== undefined && shouldApplyValuation(asset.valuationDate, valuationDate);
     const [updated] = await transaction
       .update(assets)
       .set({
         ...details,
-        ...(updatesCurrentValue && currentValue !== undefined ? { currentValue } : {}),
-        ...(updatesCurrentValue && currentValuationDate ? { valuationDate: currentValuationDate } : {}),
+        ...(updatesCurrentValue ? { currentValue, valuationDate } : {}),
         updatedAt: new Date(),
       })
       .where(eq(assets.id, asset.id))
       .returning();
 
     if (currentValue !== undefined) {
-      if (!currentValuationDate) throw new Error('A valuation date is required');
       await transaction.insert(assetValuations).values({
         userId,
         assetId,
         value: currentValue,
         currency: asset.currency,
-        valuationDate: currentValuationDate,
+        valuationDate,
       });
       await transaction.insert(financialActivities).values({
         userId,
         type: 'asset_valuation_updated',
-        description: `Updated valuation: ${asset.name}`,
+        description: `Updated valuation: ${updated.name}`,
         amount: currentValue,
         currency: asset.currency,
         assetId,
-        occurredAt: new Date(`${currentValuationDate}T12:00:00.000Z`),
+        occurredAt: new Date(`${valuationDate}T12:00:00.000Z`),
         details: { previousValue: asset.currentValue, updatesCurrentValue },
       });
     }
@@ -147,14 +139,7 @@ export async function updateAsset(userId: string, assetId: string, input: Update
 
 export async function archiveAsset(userId: string, assetId: string) {
   return db.transaction(async (transaction) => {
-    const [asset] = await transaction
-      .select()
-      .from(assets)
-      .where(and(eq(assets.id, assetId), eq(assets.userId, userId), isNull(assets.archivedAt)))
-      .for('update')
-      .limit(1);
-
-    if (!asset) throw new HttpError(404, 'ASSET_NOT_FOUND', 'Asset was not found');
+    const asset = await lockAsset(transaction, userId, assetId);
 
     const archivedAt = new Date();
     const [updated] = await transaction

@@ -16,7 +16,7 @@ function sum(values: readonly string[]) {
   return values.reduce((total, value) => total.plus(new Decimal(value)), new Decimal(0));
 }
 
-function asMoney(value: Decimal) {
+export function asMoney(value: Decimal) {
   return value.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
 }
 

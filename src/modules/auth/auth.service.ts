@@ -110,12 +110,10 @@ function safeUser(user: typeof users.$inferSelect) {
   return { id: user.id, email: user.email, displayName: user.displayName };
 }
 
-async function saveSession(tokenPair: TokenPair) {
-  await db.insert(authSessions).values(tokenPair.session);
-}
-
-function emailAlreadyExists(error: unknown) {
-  return error instanceof Error && 'code' in error && error.code === '23505';
+function isUniqueViolation(error: unknown) {
+  // Drizzle wraps the PostgreSQL error and exposes it as the cause.
+  const cause = error instanceof Error ? error.cause : undefined;
+  return cause instanceof Error && 'code' in cause && cause.code === '23505';
 }
 
 export async function register(input: RegisterInput) {
@@ -136,7 +134,7 @@ export async function register(input: RegisterInput) {
       return { user: safeUser(user), tokens: publicTokens(tokens) };
     });
   } catch (error) {
-    if (emailAlreadyExists(error)) {
+    if (isUniqueViolation(error)) {
       throw new HttpError(409, 'EMAIL_ALREADY_REGISTERED', 'An account with this email already exists');
     }
     throw error;
@@ -152,7 +150,7 @@ export async function login(input: LoginInput) {
   }
 
   const tokens = createTokenPair(user.id);
-  await saveSession(tokens);
+  await db.insert(authSessions).values(tokens.session);
   return { user: safeUser(user), tokens: publicTokens(tokens) };
 }
 

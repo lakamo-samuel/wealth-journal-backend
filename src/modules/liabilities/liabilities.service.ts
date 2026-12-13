@@ -15,15 +15,27 @@ export async function listLiabilities(userId: string) {
     .orderBy(desc(liabilities.updatedAt));
 }
 
-export async function getLiability(userId: string, liabilityId: string) {
-  const [liability] = await db
+function selectLiability(executor: Pick<typeof db, 'select'>, userId: string, liabilityId: string) {
+  return executor
     .select()
     .from(liabilities)
     .where(and(eq(liabilities.id, liabilityId), eq(liabilities.userId, userId), isNull(liabilities.archivedAt)))
     .limit(1);
+}
 
+function requireLiability(liability: typeof liabilities.$inferSelect | undefined) {
   if (!liability) throw new HttpError(404, 'LIABILITY_NOT_FOUND', 'Liability was not found');
   return liability;
+}
+
+async function lockLiability(transaction: Pick<typeof db, 'select'>, userId: string, liabilityId: string) {
+  const [liability] = await selectLiability(transaction, userId, liabilityId).for('update');
+  return requireLiability(liability);
+}
+
+export async function getLiability(userId: string, liabilityId: string) {
+  const [liability] = await selectLiability(db, userId, liabilityId);
+  return requireLiability(liability);
 }
 
 export async function createLiability(userId: string, input: CreateLiabilityInput) {
@@ -59,14 +71,7 @@ export async function createLiability(userId: string, input: CreateLiabilityInpu
 
 export async function updateLiability(userId: string, liabilityId: string, input: UpdateLiabilityInput) {
   return db.transaction(async (transaction) => {
-    const [liability] = await transaction
-      .select()
-      .from(liabilities)
-      .where(and(eq(liabilities.id, liabilityId), eq(liabilities.userId, userId), isNull(liabilities.archivedAt)))
-      .for('update')
-      .limit(1);
-
-    if (!liability) throw new HttpError(404, 'LIABILITY_NOT_FOUND', 'Liability was not found');
+    const liability = await lockLiability(transaction, userId, liabilityId);
 
     const [updated] = await transaction
       .update(liabilities)
@@ -90,14 +95,7 @@ export async function updateLiability(userId: string, liabilityId: string, input
 
 export async function archiveLiability(userId: string, liabilityId: string) {
   return db.transaction(async (transaction) => {
-    const [liability] = await transaction
-      .select()
-      .from(liabilities)
-      .where(and(eq(liabilities.id, liabilityId), eq(liabilities.userId, userId), isNull(liabilities.archivedAt)))
-      .for('update')
-      .limit(1);
-
-    if (!liability) throw new HttpError(404, 'LIABILITY_NOT_FOUND', 'Liability was not found');
+    const liability = await lockLiability(transaction, userId, liabilityId);
 
     const archivedAt = new Date();
     const [updated] = await transaction
@@ -131,14 +129,7 @@ export async function getLiabilityHistory(userId: string, liabilityId: string) {
 
 export async function recordPayment(userId: string, liabilityId: string, input: PaymentInput) {
   return db.transaction(async (transaction) => {
-    const [liability] = await transaction
-      .select()
-      .from(liabilities)
-      .where(and(eq(liabilities.id, liabilityId), eq(liabilities.userId, userId), isNull(liabilities.archivedAt)))
-      .for('update')
-      .limit(1);
-
-    if (!liability) throw new HttpError(404, 'LIABILITY_NOT_FOUND', 'Liability was not found');
+    const liability = await lockLiability(transaction, userId, liabilityId);
 
     let updatedBalance: string;
     try {

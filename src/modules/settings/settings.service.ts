@@ -17,21 +17,12 @@ export async function getAccountSettings(userId: string) {
 }
 
 export async function updateAccountCurrency(userId: string, input: AccountCurrencyInput) {
-  return db.transaction(async (transaction) => {
-    const [settings] = await transaction
-      .select()
-      .from(userSettings)
-      .where(eq(userSettings.userId, userId))
-      .for('update')
-      .limit(1);
-    if (!settings) throw new HttpError(500, 'USER_SETTINGS_MISSING', 'Account settings are unavailable');
+  const [settings] = await db
+    .update(userSettings)
+    .set({ currency: input.currency, updatedAt: new Date() })
+    .where(eq(userSettings.userId, userId))
+    .returning({ currency: userSettings.currency, updatedAt: userSettings.updatedAt });
 
-    const [updated] = await transaction
-      .update(userSettings)
-      .set({ currency: input.currency, updatedAt: new Date() })
-      .where(eq(userSettings.userId, userId))
-      .returning({ currency: userSettings.currency, updatedAt: userSettings.updatedAt });
-
-    return updated;
-  });
+  if (!settings) throw new HttpError(500, 'USER_SETTINGS_MISSING', 'Account settings are unavailable');
+  return settings;
 }

@@ -1,11 +1,10 @@
 import { and, desc, eq } from 'drizzle-orm';
-import { Decimal } from 'decimal.js';
 import { Router } from 'express';
 import { z } from 'zod';
 
 import { db } from '../../database/index.js';
 import { financialActivities, financialActivityType } from '../../database/schema/financial.js';
-import { getConversionFactorsTo } from '../../domain/financial/exchange-rates.js';
+import { createCurrencyConverter } from '../../domain/financial/exchange-rates.js';
 import { getAccountCurrency } from '../../utils/account.js';
 import { requireAuth } from '../auth/auth.middleware.js';
 
@@ -30,21 +29,13 @@ activitiesRouter.get('/', async (request, response) => {
     .orderBy(desc(financialActivities.occurredAt), desc(financialActivities.createdAt))
     .limit(query.limit);
 
-  const baseCurrency = await getAccountCurrency(request.auth!.userId);
-  const factors = await getConversionFactorsTo(
-    baseCurrency,
-    result.flatMap((activity) => activity.currency ? [activity.currency] : [])
-  );
-  const convertedActivities = result.map((activity) => ({
+  const displayCurrency = await getAccountCurrency(request.auth!.userId);
+  const { convert } = await createCurrencyConverter(displayCurrency, result.map((activity) => activity.currency));
+  const displayed = result.map((activity) => ({
     ...activity,
-    displayAmount: activity.amount === null
-      ? null
-      : new Decimal(activity.amount)
-        .times(factors[activity.currency ?? baseCurrency]?.rate ?? 1)
-        .toDecimalPlaces(2)
-        .toFixed(2),
-    displayCurrency: baseCurrency,
+    displayAmount: activity.amount === null ? null : convert(activity.amount, activity.currency),
+    displayCurrency,
   }));
 
-  response.status(200).json({ data: convertedActivities });
+  response.status(200).json({ data: displayed });
 });

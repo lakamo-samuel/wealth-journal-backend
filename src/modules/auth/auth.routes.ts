@@ -1,34 +1,16 @@
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
 
+import { createRateLimiter } from '../../utils/rate-limiter.js';
 import { forgotPasswordSchema, loginSchema, refreshSchema, registerSchema, resetPasswordSchema } from './auth.schemas.js';
 import { createPasswordResetCode, invalidatePasswordResetCode, login, logout, refresh, register, resetPassword } from './auth.service.js';
 import { sendPasswordResetCode } from './password-reset-email.js';
 
 export const authRouter = Router();
 
-authRouter.use(
-  rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: 20,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-  })
-);
+authRouter.use(createRateLimiter(15, 20));
 
-const forgotPasswordRateLimit = rateLimit({
-  windowMs: 60 * 60 * 1000,
-  limit: 5,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-});
-
-const resetPasswordRateLimit = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 10,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-});
+const forgotPasswordRateLimit = createRateLimiter(60, 5);
+const resetPasswordRateLimit = createRateLimiter(15, 10);
 
 authRouter.post('/register', async (request, response) => {
   const input = registerSchema.parse(request.body);

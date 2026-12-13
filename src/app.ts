@@ -1,6 +1,5 @@
 import cors from 'cors';
 import express, { type ErrorRequestHandler } from 'express';
-import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import { ZodError } from 'zod';
 
@@ -13,6 +12,7 @@ import { wealthRouter } from './modules/wealth/wealth.routes.js';
 import { activitiesRouter } from './modules/activities/activities.routes.js';
 import { settingsRouter } from './modules/settings/settings.routes.js';
 import { HttpError } from './utils/http-error.js';
+import { createRateLimiter } from './utils/rate-limiter.js';
 
 export const app = express();
 
@@ -20,27 +20,10 @@ const allowedOrigins = env.CORS_ORIGINS.split(',').map((origin) => origin.trim()
 
 app.disable('x-powered-by');
 app.use(helmet());
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true);
-        return;
-      }
-
-      callback(new Error('Origin is not allowed'));
-    },
-  })
-);
+app.use(cors({ origin: allowedOrigins }));
 app.use(express.json({ limit: '1mb' }));
-app.use(
-  rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: 100,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-  })
-);
+// Saving one record refreshes several queries, so ordinary use needs far more than one request per action.
+app.use(createRateLimiter(15, 1000));
 
 app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/assets', assetsRouter);
@@ -58,7 +41,12 @@ app.use((_request, response) => {
   response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } });
 });
 
-const errorHandler: ErrorRequestHandler = (error, _request, response, _next) => {
+// Body-parser errors (malformed JSON, oversized bodies) carry the 4xx status they should be answered with.
+function isInvalidRequestError(error: unknown): error is Error & { status: number } {
+  return error instanceof Error && 'status' in error && typeof error.status === 'number' && error.status >= 400 && error.status < 500;
+}
+
+const errorHandler: ErrorRequestHandler = (error, request, response, _next) => {
   if (error instanceof ZodError) {
     response.status(400).json({
       error: {
@@ -80,7 +68,16 @@ const errorHandler: ErrorRequestHandler = (error, _request, response, _next) => 
     return;
   }
 
-  console.error('Unhandled API error');
+  if (isInvalidRequestError(error)) {
+    response.status(error.status).json({
+      error: { code: 'INVALID_REQUEST', message: 'The request could not be read' },
+    });
+    return;
+  }
+
+  // Drizzle puts query parameters in its own message, so log only the underlying database error.
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+  console.error(`Unhandled API error: ${request.method} ${request.path}`, cause instanceof Error ? cause.stack : cause);
   response.status(500).json({
     error: { code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected error occurred' },
   });

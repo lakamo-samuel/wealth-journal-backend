@@ -1,116 +1,80 @@
-import { and, desc, eq } from 'drizzle-orm';
 import { Decimal } from 'decimal.js';
+import { and, desc, eq } from 'drizzle-orm';
 
 import { db } from '../../database/index.js';
 import { wealthMilestones } from '../../database/schema/financial.js';
-import { getWealthSummary } from '../wealth/wealth.service.js';
-import { getConversionFactorsTo } from '../../domain/financial/exchange-rates.js';
+import { createCurrencyConverter } from '../../domain/financial/exchange-rates.js';
+import { asMoney, calculateGoalProgress } from '../../domain/financial/money.js';
+import { getAccountCurrency } from '../../utils/account.js';
 import { HttpError } from '../../utils/http-error.js';
+import { getWealthSummary } from '../wealth/wealth.service.js';
 import type { CreateMilestoneInput, UpdateMilestoneInput } from './milestones.schemas.js';
 
 export async function listMilestones(userId: string) {
+  // The summary also grants any newly reached milestone, so it must be loaded before the milestones are read.
   const summary = await getWealthSummary(userId);
-  const rows = await db
+  const milestones = await db
     .select()
     .from(wealthMilestones)
     .where(eq(wealthMilestones.userId, userId))
     .orderBy(desc(wealthMilestones.createdAt));
-  const factors = await getConversionFactorsTo(summary.currency, rows.map((row) => row.currency));
+  const { convertExact } = await createCurrencyConverter(summary.currency, milestones.map((milestone) => milestone.currency));
 
-  return rows.map((milestone) => {
-    const achievedAt = milestone.achievedAt;
-    const rewardGrantedAt = milestone.rewardGrantedAt;
-    const targetInBaseCurrency = new Decimal(milestone.targetAmount).times(factors[milestone.currency]!.rate);
-    const percentage = new Decimal(summary.netWorth)
-      .div(targetInBaseCurrency)
-      .times(100)
-      .clamp(0, 100)
-      .toDecimalPlaces(2)
-      .toFixed(2);
-    const remaining = Decimal.max(targetInBaseCurrency.minus(summary.netWorth), 0)
-      .toDecimalPlaces(2)
-      .toFixed(2);
+  return milestones.map((milestone) => {
+    const target = convertExact(milestone.targetAmount, milestone.currency);
+    const { percentage, remaining } = calculateGoalProgress(summary.netWorth, target.toString());
 
     return {
       ...milestone,
       progress: {
         currentAmount: summary.netWorth,
-        targetAmount: targetInBaseCurrency.toDecimalPlaces(2).toFixed(2),
+        targetAmount: asMoney(target),
         currency: summary.currency,
-        percentage,
+        percentage: asMoney(new Decimal(percentage).clamp(0, 100)),
         remaining,
-        achieved: Boolean(rewardGrantedAt),
+        achieved: milestone.rewardGrantedAt !== null,
       },
       reward: {
         title: `${milestone.title} badge`,
-        unlockedAt: rewardGrantedAt?.toISOString() ?? null,
+        unlockedAt: milestone.rewardGrantedAt,
       },
-      achievedAt: achievedAt?.toISOString() ?? null,
-      rewardGrantedAt: rewardGrantedAt?.toISOString() ?? null,
     };
   });
 }
 
+async function getMilestone(userId: string, milestoneId: string) {
+  const milestone = (await listMilestones(userId)).find((item) => item.id === milestoneId);
+  if (!milestone) throw new HttpError(404, 'MILESTONE_NOT_FOUND', 'Milestone was not found');
+  return milestone;
+}
+
 export async function createMilestone(userId: string, input: CreateMilestoneInput) {
-  const summary = await getWealthSummary(userId);
-  const reached = new Decimal(summary.netWorth).gte(input.targetAmount);
-  const now = reached ? new Date() : null;
+  const currency = await getAccountCurrency(userId);
   const [created] = await db
     .insert(wealthMilestones)
-    .values({
-      userId,
-      title: input.title,
-      targetAmount: input.targetAmount,
-      currency: summary.currency,
-      targetDate: input.targetDate ?? null,
-      achievedAt: now,
-      rewardGrantedAt: now,
-      updatedAt: now ?? new Date(),
-    })
+    .values({ ...input, userId, currency })
     .returning({ id: wealthMilestones.id });
 
-  return (await listMilestones(userId)).find((milestone) => milestone.id === created.id)!;
+  return getMilestone(userId, created.id);
 }
 
 export async function updateMilestone(userId: string, milestoneId: string, input: UpdateMilestoneInput) {
-  const [foundMilestone] = await db
-    .select()
-    .from(wealthMilestones)
-    .where(and(eq(wealthMilestones.id, milestoneId), eq(wealthMilestones.userId, userId)))
-    .limit(1);
-  if (!foundMilestone) {
-    throw new HttpError(404, 'MILESTONE_NOT_FOUND', 'Milestone was not found');
-  }
-  const summary = await getWealthSummary(userId);
-  const [milestone] = await db
-    .select()
-    .from(wealthMilestones)
-    .where(and(eq(wealthMilestones.id, milestoneId), eq(wealthMilestones.userId, userId)))
-    .limit(1);
-  if (!milestone) throw new HttpError(404, 'MILESTONE_NOT_FOUND', 'Milestone was not found');
+  const milestone = await getMilestone(userId, milestoneId);
   if (milestone.rewardGrantedAt && input.targetAmount !== undefined) {
     throw new HttpError(409, 'MILESTONE_REWARD_LOCKED', 'The target of an achieved milestone cannot be changed');
   }
 
-  const targetAmount = input.targetAmount ?? milestone.targetAmount;
-  const targetCurrency = input.targetAmount === undefined ? milestone.currency : summary.currency;
-  const factors = await getConversionFactorsTo(summary.currency, [targetCurrency]);
-  const targetInBaseCurrency = new Decimal(targetAmount).times(factors[targetCurrency]!.rate);
-  const reached = targetInBaseCurrency.lte(summary.netWorth);
-  const now = reached ? new Date() : null;
-
   await db
     .update(wealthMilestones)
     .set({
-      ...(input.title !== undefined ? { title: input.title } : {}),
-      ...(input.targetAmount !== undefined ? { targetAmount: input.targetAmount, currency: summary.currency } : {}),
-      ...(input.targetDate !== undefined ? { targetDate: input.targetDate } : {}),
-      ...(!milestone.rewardGrantedAt && reached ? { achievedAt: now, rewardGrantedAt: now } : {}),
+      ...input,
+      // A new target is entered in the current account currency.
+      ...(input.targetAmount !== undefined ? { currency: milestone.progress.currency } : {}),
       updatedAt: new Date(),
     })
     .where(eq(wealthMilestones.id, milestoneId));
 
-  return (await listMilestones(userId)).find((item) => item.id === milestoneId)!;
+  return getMilestone(userId, milestoneId);
 }
 
 export async function deleteMilestone(userId: string, milestoneId: string) {

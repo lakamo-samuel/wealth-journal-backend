@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+const emailSchema = z.string().trim().email().max(320);
 const passwordSchema = z
   .string()
   .min(12)
@@ -9,22 +10,22 @@ const passwordSchema = z
   });
 
 export const registerSchema = z.object({
-  email: z.string().trim().email().max(320),
+  email: emailSchema,
   password: passwordSchema,
   displayName: z.string().trim().min(2).max(80),
 });
 
 export const loginSchema = z.object({
-  email: z.string().trim().email().max(320),
+  email: emailSchema,
   password: z.string().min(1).max(72),
 });
 
 export const forgotPasswordSchema = z.object({
-  email: z.string().trim().email().max(320),
+  email: emailSchema,
 });
 
 export const resetPasswordSchema = z.object({
-  email: z.string().trim().email().max(320),
+  email: emailSchema,
   code: z.string().regex(/^\d{8}$/, 'Enter the 8-digit reset code'),
   password: passwordSchema,
 });
