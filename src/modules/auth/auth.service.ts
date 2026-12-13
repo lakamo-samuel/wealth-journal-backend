@@ -1,0 +1,319 @@
+import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+
+import bcrypt from 'bcryptjs';
+import { and, desc, eq, gt, isNull } from 'drizzle-orm';
+import jwt, { type JwtPayload } from 'jsonwebtoken';
+
+import { env } from '../../config/env.js';
+import { db } from '../../database/index.js';
+import { authSessions } from '../../database/schema/auth-sessions.js';
+import { passwordResetCodes } from '../../database/schema/password-reset-codes.js';
+import { userSettings, users } from '../../database/schema/users.js';
+import { HttpError } from '../../utils/http-error.js';
+import type { ForgotPasswordInput, LoginInput, RegisterInput, ResetPasswordInput } from './auth.schemas.js';
+import { sendPasswordChangedNotice } from './password-reset-email.js';
+
+const passwordCost = 12;
+const resetCodeLifetimeMs = 10 * 60 * 1000;
+const resetCodeCooldownMs = 60 * 1000;
+const resetCodeMaxAttempts = 5;
+
+type TokenPair = {
+  accessToken: string;
+  refreshToken: string;
+  accessExpiresIn: number;
+  session: {
+    userId: string;
+    tokenId: string;
+    familyId: string;
+    tokenHash: string;
+    expiresAt: Date;
+  };
+};
+
+function publicTokens(tokens: TokenPair) {
+  return {
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    accessExpiresIn: tokens.accessExpiresIn,
+  };
+}
+
+type RefreshClaims = JwtPayload & {
+  tokenUse: 'refresh';
+  familyId: string;
+  sub: string;
+  jti: string;
+};
+
+function hashToken(token: string) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function tokensMatch(left: string, right: string) {
+  const leftBuffer = Buffer.from(left, 'hex');
+  const rightBuffer = Buffer.from(right, 'hex');
+  return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);
+}
+
+function hashResetCode(userId: string, code: string) {
+  return createHmac('sha256', env.PASSWORD_RESET_SECRET ?? env.ACCESS_TOKEN_SECRET)
+    .update(`${userId}:${code}`)
+    .digest('hex');
+}
+
+function createTokenPair(userId: string, familyId: string = randomUUID()): TokenPair {
+  const tokenId = randomUUID();
+  const refreshExpiresIn = env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60;
+  const refreshToken = jwt.sign(
+    { tokenUse: 'refresh', familyId },
+    env.REFRESH_TOKEN_SECRET,
+    { subject: userId, jwtid: tokenId, expiresIn: refreshExpiresIn }
+  );
+
+  return {
+    accessToken: jwt.sign({ tokenUse: 'access' }, env.ACCESS_TOKEN_SECRET, {
+      subject: userId,
+      expiresIn: env.ACCESS_TOKEN_TTL_SECONDS,
+    }),
+    refreshToken,
+    accessExpiresIn: env.ACCESS_TOKEN_TTL_SECONDS,
+    session: {
+      userId,
+      tokenId,
+      familyId,
+      tokenHash: hashToken(refreshToken),
+      expiresAt: new Date(Date.now() + refreshExpiresIn * 1000),
+    },
+  };
+}
+
+function verifyRefreshToken(token: string, ignoreExpiration = false): RefreshClaims {
+  try {
+    const payload = jwt.verify(token, env.REFRESH_TOKEN_SECRET, { ignoreExpiration });
+    if (
+      typeof payload === 'string' ||
+      payload.tokenUse !== 'refresh' ||
+      typeof payload.sub !== 'string' ||
+      typeof payload.jti !== 'string' ||
+      typeof payload.familyId !== 'string'
+    ) {
+      throw new Error('Invalid refresh claims');
+    }
+    return payload as RefreshClaims;
+  } catch {
+    throw new HttpError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token is invalid or expired');
+  }
+}
+
+function safeUser(user: typeof users.$inferSelect) {
+  return { id: user.id, email: user.email, displayName: user.displayName };
+}
+
+async function saveSession(tokenPair: TokenPair) {
+  await db.insert(authSessions).values(tokenPair.session);
+}
+
+function emailAlreadyExists(error: unknown) {
+  return error instanceof Error && 'code' in error && error.code === '23505';
+}
+
+export async function register(input: RegisterInput) {
+  const email = input.email.toLowerCase();
+  const passwordHash = await bcrypt.hash(input.password, passwordCost);
+
+  try {
+    return await db.transaction(async (transaction) => {
+      const [user] = await transaction
+        .insert(users)
+        .values({ email, displayName: input.displayName, passwordHash })
+        .returning();
+      await transaction.insert(userSettings).values({ userId: user.id });
+
+      const tokens = createTokenPair(user.id);
+      await transaction.insert(authSessions).values(tokens.session);
+
+      return { user: safeUser(user), tokens: publicTokens(tokens) };
+    });
+  } catch (error) {
+    if (emailAlreadyExists(error)) {
+      throw new HttpError(409, 'EMAIL_ALREADY_REGISTERED', 'An account with this email already exists');
+    }
+    throw error;
+  }
+}
+
+export async function login(input: LoginInput) {
+  const email = input.email.toLowerCase();
+  const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+
+  if (!user || !(await bcrypt.compare(input.password, user.passwordHash))) {
+    throw new HttpError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
+  }
+
+  const tokens = createTokenPair(user.id);
+  await saveSession(tokens);
+  return { user: safeUser(user), tokens: publicTokens(tokens) };
+}
+
+export async function createPasswordResetCode(input: ForgotPasswordInput) {
+  const email = input.email.toLowerCase();
+  const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  if (!user) return null;
+
+  const since = new Date(Date.now() - resetCodeCooldownMs);
+  const [recentCode] = await db
+    .select({ id: passwordResetCodes.id })
+    .from(passwordResetCodes)
+    .where(and(eq(passwordResetCodes.userId, user.id), gt(passwordResetCodes.createdAt, since)))
+    .limit(1);
+  if (recentCode) return null;
+
+  const code = randomInt(0, 100_000_000).toString().padStart(8, '0');
+  const codeHash = hashResetCode(user.id, code);
+  const now = new Date();
+
+  await db.transaction(async (transaction) => {
+    await transaction
+      .update(passwordResetCodes)
+      .set({ usedAt: now })
+      .where(and(eq(passwordResetCodes.userId, user.id), isNull(passwordResetCodes.usedAt)));
+    await transaction.insert(passwordResetCodes).values({
+      userId: user.id,
+      codeHash,
+      expiresAt: new Date(now.getTime() + resetCodeLifetimeMs),
+    });
+  });
+
+  return { email: user.email, code, codeHash };
+}
+
+export async function invalidatePasswordResetCode(email: string, codeHash: string) {
+  const [user] = await db.select({ id: users.id }).from(users).where(eq(users.email, email.toLowerCase())).limit(1);
+  if (!user) return;
+  await db
+    .update(passwordResetCodes)
+    .set({ usedAt: new Date() })
+    .where(and(eq(passwordResetCodes.userId, user.id), eq(passwordResetCodes.codeHash, codeHash), isNull(passwordResetCodes.usedAt)));
+}
+
+export async function resetPassword(input: ResetPasswordInput) {
+  const email = input.email.toLowerCase();
+  const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  if (!user) throw new HttpError(400, 'INVALID_RESET_CODE', 'The reset code is invalid or has expired');
+
+  const now = new Date();
+  const reset = await db.transaction(async (transaction) => {
+    const [record] = await transaction
+      .select()
+      .from(passwordResetCodes)
+      .where(and(eq(passwordResetCodes.userId, user.id), isNull(passwordResetCodes.usedAt)))
+      .orderBy(desc(passwordResetCodes.createdAt))
+      .for('update')
+      .limit(1);
+
+    if (!record) return false;
+    if (record.expiresAt.getTime() <= now.getTime() || record.attempts >= resetCodeMaxAttempts) {
+      await transaction.update(passwordResetCodes).set({ usedAt: now }).where(eq(passwordResetCodes.id, record.id));
+      return false;
+    }
+
+    const providedHash = hashResetCode(user.id, input.code);
+    if (!tokensMatch(record.codeHash, providedHash)) {
+      const attempts = record.attempts + 1;
+      await transaction
+        .update(passwordResetCodes)
+        .set({ attempts, ...(attempts >= resetCodeMaxAttempts ? { usedAt: now } : {}) })
+        .where(eq(passwordResetCodes.id, record.id));
+      return false;
+    }
+
+    const passwordHash = await bcrypt.hash(input.password, passwordCost);
+    await transaction.update(users).set({ passwordHash, updatedAt: now }).where(eq(users.id, user.id));
+    await transaction
+      .update(passwordResetCodes)
+      .set({ usedAt: now })
+      .where(and(eq(passwordResetCodes.userId, user.id), isNull(passwordResetCodes.usedAt)));
+    await transaction
+      .update(authSessions)
+      .set({ revokedAt: now })
+      .where(and(eq(authSessions.userId, user.id), isNull(authSessions.revokedAt)));
+    return true;
+  });
+
+  if (!reset) throw new HttpError(400, 'INVALID_RESET_CODE', 'The reset code is invalid or has expired');
+  void sendPasswordChangedNotice(user.email).catch(() => console.error('Password change notice email could not be sent'));
+}
+
+export async function refresh(rawToken: string) {
+  const claims = verifyRefreshToken(rawToken);
+  const presentedHash = hashToken(rawToken);
+
+  const result = await db.transaction(async (transaction) => {
+    const [session] = await transaction
+      .select()
+      .from(authSessions)
+      .where(eq(authSessions.tokenId, claims.jti))
+      .for('update')
+      .limit(1);
+
+    if (!session) return null;
+
+    if (
+      session.revokedAt ||
+      session.userId !== claims.sub ||
+      session.familyId !== claims.familyId ||
+      !tokensMatch(session.tokenHash, presentedHash)
+    ) {
+      await transaction
+        .update(authSessions)
+        .set({ revokedAt: new Date() })
+        .where(and(eq(authSessions.familyId, session.familyId), isNull(authSessions.revokedAt)));
+      return null;
+    }
+
+    if (session.expiresAt.getTime() <= Date.now()) return null;
+
+    const [user] = await transaction.select().from(users).where(eq(users.id, session.userId)).limit(1);
+    if (!user) return null;
+
+    const tokens = createTokenPair(user.id, session.familyId);
+    await transaction
+      .update(authSessions)
+      .set({ revokedAt: new Date(), replacedByTokenId: tokens.session.tokenId })
+      .where(eq(authSessions.id, session.id));
+    await transaction.insert(authSessions).values(tokens.session);
+
+    return { user: safeUser(user), tokens: publicTokens(tokens) };
+  });
+
+  if (!result) {
+    throw new HttpError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token is invalid or has been revoked');
+  }
+
+  return result;
+}
+
+export async function logout(rawToken: string) {
+  const claims = verifyRefreshToken(rawToken, true);
+  await db
+    .update(authSessions)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(authSessions.tokenId, claims.jti), isNull(authSessions.revokedAt)));
+}
+
+export function verifyAccessToken(token: string) {
+  try {
+    const payload = jwt.verify(token, env.ACCESS_TOKEN_SECRET);
+    if (
+      typeof payload === 'string' ||
+      payload.tokenUse !== 'access' ||
+      typeof payload.sub !== 'string'
+    ) {
+      throw new Error('Invalid access claims');
+    }
+    return { userId: payload.sub };
+  } catch {
+    throw new HttpError(401, 'INVALID_ACCESS_TOKEN', 'Access token is invalid or expired');
+  }
+}
