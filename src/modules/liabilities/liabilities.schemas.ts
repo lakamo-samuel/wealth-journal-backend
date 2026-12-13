@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { dateSchema, moneySchema, positiveMoneySchema } from '../../utils/schemas.js';
+import { dateSchema, moneySchema, pastDateSchema, positiveMoneySchema } from '../../utils/schemas.js';
 
 const liabilityFieldsSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -14,7 +14,7 @@ export const createLiabilitySchema = liabilityFieldsSchema.extend({ originalAmou
 
 export const paymentSchema = z.object({
   amount: positiveMoneySchema,
-  paidAt: dateSchema,
+  paidAt: pastDateSchema,
   notes: z.string().trim().max(1000).nullable().optional(),
 });
 

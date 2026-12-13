@@ -11,7 +11,7 @@ beforeEach(async () => {
   path = `/liabilities/${(await addLiability(account)).id}`;
 });
 
-const pay = (amount: string) => account.post(`${path}/payments`, { amount, paidAt: daysFromToday(0) });
+const pay = (amount: string, paidAt = daysFromToday(0)) => account.post(`${path}/payments`, { amount, paidAt });
 const balance = async () => (await account.get(path)).data.outstandingBalance;
 
 describe('payments', () => {
@@ -27,11 +27,21 @@ describe('payments', () => {
     expect((await account.get(`${path}/history`)).data).toEqual([]);
   });
 
+  it('rejects a future payment without changing the balance', async () => {
+    expect(await pay('100.00', daysFromToday(2))).toMatchObject({ status: 400, error: { code: 'VALIDATION_ERROR' } });
+    expect(await balance()).toBe('500.00');
+  });
+
   it('counts every payment when several arrive together', async () => {
     const responses = await Promise.all(Array.from({ length: 6 }, () => pay('100.00')));
     expect(responses.map((response) => response.status).sort()).toEqual([201, 201, 201, 201, 201, 422]);
     expect(await balance()).toBe('0.00');
   });
+});
+
+it('accepts a due date in the future', async () => {
+  const dueAt = daysFromToday(90);
+  expect(await account.patch(path, { dueAt })).toMatchObject({ status: 200, data: { dueAt } });
 });
 
 it('allows a fully paid liability to be edited', async () => {

@@ -41,6 +41,7 @@ describe('editing an asset', () => {
     ['a quantity too large to store', { quantity: 99_999_999_999 }],
     ['a negative value', { currentValue: '-1.00' }],
     ['a valuation date without a value', { valuationDate: '2026-01-01' }],
+    ['a future valuation', { currentValue: '1.00', valuationDate: daysFromToday(2) }],
   ])('rejects %s', async (_name, body) => {
     const asset = await addAsset(account);
     expect(await account.patch(`/assets/${asset.id}`, body)).toMatchObject({ status: 400, error: { code: 'VALIDATION_ERROR' } });

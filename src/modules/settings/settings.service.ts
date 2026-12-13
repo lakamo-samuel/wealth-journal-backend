@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 
 import { db } from '../../database/index.js';
 import { userSettings } from '../../database/schema/users.js';
-import { HttpError } from '../../utils/http-error.js';
+import { requireAccount } from '../../utils/account.js';
 import type { AccountCurrencyInput } from './settings.schemas.js';
 
 export async function getAccountSettings(userId: string) {
@@ -12,8 +12,7 @@ export async function getAccountSettings(userId: string) {
     .where(eq(userSettings.userId, userId))
     .limit(1);
 
-  if (!settings) throw new HttpError(500, 'USER_SETTINGS_MISSING', 'Account settings are unavailable');
-  return settings;
+  return requireAccount(settings);
 }
 
 export async function updateAccountCurrency(userId: string, input: AccountCurrencyInput) {
@@ -23,6 +22,5 @@ export async function updateAccountCurrency(userId: string, input: AccountCurren
     .where(eq(userSettings.userId, userId))
     .returning({ currency: userSettings.currency, updatedAt: userSettings.updatedAt });
 
-  if (!settings) throw new HttpError(500, 'USER_SETTINGS_MISSING', 'Account settings are unavailable');
-  return settings;
+  return requireAccount(settings);
 }

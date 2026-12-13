@@ -7,16 +7,20 @@ import jwt, { type JwtPayload } from 'jsonwebtoken';
 import { env } from '../../config/env.js';
 import { db } from '../../database/index.js';
 import { authSessions } from '../../database/schema/auth-sessions.js';
+import { assetValuations, liabilityPayments } from '../../database/schema/financial.js';
 import { passwordResetCodes } from '../../database/schema/password-reset-codes.js';
 import { userSettings, users } from '../../database/schema/users.js';
+import { requireAccount } from '../../utils/account.js';
 import { HttpError } from '../../utils/http-error.js';
-import type { ForgotPasswordInput, LoginInput, RegisterInput, ResetPasswordInput } from './auth.schemas.js';
+import type { ChangePasswordInput, ForgotPasswordInput, LoginInput, RegisterInput, ResetPasswordInput } from './auth.schemas.js';
 import { sendPasswordChangedNotice } from './password-reset-email.js';
 
 const passwordCost = 12;
 const resetCodeLifetimeMs = 10 * 60 * 1000;
 const resetCodeCooldownMs = 60 * 1000;
 const resetCodeMaxAttempts = 5;
+
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 type TokenPair = {
   accessToken: string;
@@ -106,8 +110,37 @@ function verifyRefreshToken(token: string, ignoreExpiration = false): RefreshCla
   }
 }
 
-function safeUser(user: typeof users.$inferSelect) {
+export function safeUser(user: typeof users.$inferSelect) {
   return { id: user.id, email: user.email, displayName: user.displayName };
+}
+
+/** Starts a signed-in session for a new device. */
+async function startSession(executor: Pick<typeof db, 'insert'>, user: typeof users.$inferSelect) {
+  const tokens = createTokenPair(user.id);
+  await executor.insert(authSessions).values(tokens.session);
+  return { user: safeUser(user), tokens: publicTokens(tokens) };
+}
+
+async function revokeSessions(executor: Pick<typeof db, 'update'>, userId: string) {
+  await executor
+    .update(authSessions)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(authSessions.userId, userId), isNull(authSessions.revokedAt)));
+}
+
+/** Locks the account and confirms the person using it knows its password. */
+async function requirePassword(transaction: Transaction, userId: string, password: string) {
+  const [record] = await transaction.select().from(users).where(eq(users.id, userId)).for('update').limit(1);
+  const user = requireAccount(record);
+  // Not a 401: the session itself is valid, so the app must not try to refresh it.
+  if (!(await bcrypt.compare(password, user.passwordHash))) {
+    throw new HttpError(403, 'INCORRECT_PASSWORD', 'Your current password is incorrect');
+  }
+  return user;
+}
+
+async function notifyPasswordChanged(email: string) {
+  await sendPasswordChangedNotice(email).catch(() => console.error('Password change notice email could not be sent'));
 }
 
 function isUniqueViolation(error: unknown) {
@@ -128,10 +161,7 @@ export async function register(input: RegisterInput) {
         .returning();
       await transaction.insert(userSettings).values({ userId: user.id });
 
-      const tokens = createTokenPair(user.id);
-      await transaction.insert(authSessions).values(tokens.session);
-
-      return { user: safeUser(user), tokens: publicTokens(tokens) };
+      return startSession(transaction, user);
     });
   } catch (error) {
     if (isUniqueViolation(error)) {
@@ -149,9 +179,7 @@ export async function login(input: LoginInput) {
     throw new HttpError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
   }
 
-  const tokens = createTokenPair(user.id);
-  await db.insert(authSessions).values(tokens.session);
-  return { user: safeUser(user), tokens: publicTokens(tokens) };
+  return startSession(db, user);
 }
 
 export async function createPasswordResetCode(input: ForgotPasswordInput) {
@@ -232,15 +260,48 @@ export async function resetPassword(input: ResetPasswordInput) {
       .update(passwordResetCodes)
       .set({ usedAt: now })
       .where(and(eq(passwordResetCodes.userId, user.id), isNull(passwordResetCodes.usedAt)));
-    await transaction
-      .update(authSessions)
-      .set({ revokedAt: now })
-      .where(and(eq(authSessions.userId, user.id), isNull(authSessions.revokedAt)));
+    await revokeSessions(transaction, user.id);
     return true;
   });
 
   if (!reset) throw new HttpError(400, 'INVALID_RESET_CODE', 'The reset code is invalid or has expired');
-  void sendPasswordChangedNotice(user.email).catch(() => console.error('Password change notice email could not be sent'));
+  void notifyPasswordChanged(user.email);
+}
+
+/** Signs out every device and returns a new session for the one that made the change. */
+export async function changePassword(userId: string, input: ChangePasswordInput) {
+  const result = await db.transaction(async (transaction) => {
+    const user = await requirePassword(transaction, userId, input.currentPassword);
+    const now = new Date();
+    await transaction
+      .update(users)
+      .set({ passwordHash: await bcrypt.hash(input.newPassword, passwordCost), updatedAt: now })
+      .where(eq(users.id, userId));
+    await transaction
+      .update(passwordResetCodes)
+      .set({ usedAt: now })
+      .where(and(eq(passwordResetCodes.userId, userId), isNull(passwordResetCodes.usedAt)));
+    await revokeSessions(transaction, userId);
+    return startSession(transaction, user);
+  });
+
+  void notifyPasswordChanged(result.user.email);
+  return result;
+}
+
+export async function logoutEverywhere(userId: string) {
+  await revokeSessions(db, userId);
+}
+
+/** Permanently removes the account and every record that belongs to it. */
+export async function deleteAccount(userId: string, password: string) {
+  await db.transaction(async (transaction) => {
+    await requirePassword(transaction, userId, password);
+    // Valuations and payments restrict deletion of their asset or liability, so they must go first.
+    await transaction.delete(assetValuations).where(eq(assetValuations.userId, userId));
+    await transaction.delete(liabilityPayments).where(eq(liabilityPayments.userId, userId));
+    await transaction.delete(users).where(eq(users.id, userId));
+  });
 }
 
 export async function refresh(rawToken: string) {

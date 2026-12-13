@@ -6,6 +6,7 @@ import { createCurrencyConverter } from '../../domain/financial/exchange-rates.j
 import { replayFinancialHistory } from '../../domain/financial/history.js';
 import { calculateFinancialPosition } from '../../domain/financial/money.js';
 import { getAccountCurrency } from '../../utils/account.js';
+import { latestCalendarDate } from '../../utils/date.js';
 
 export async function getWealthSummary(userId: string) {
   const currency = await getAccountCurrency(userId);
@@ -54,12 +55,11 @@ async function grantReachedMilestones(userId: string, currency: string, netWorth
 
 export async function getWealthHistory(userId: string) {
   const currency = await getAccountCurrency(userId);
-  const endOfTodayUtc = new Date();
-  endOfTodayUtc.setUTCHours(23, 59, 59, 999);
+  const endOfToday = new Date(`${latestCalendarDate()}T23:59:59.999Z`);
   const events = await db
     .select()
     .from(financialActivities)
-    .where(and(eq(financialActivities.userId, userId), lte(financialActivities.occurredAt, endOfTodayUtc)))
+    .where(and(eq(financialActivities.userId, userId), lte(financialActivities.occurredAt, endOfToday)))
     .orderBy(asc(financialActivities.createdAt));
 
   const { convert, rateDate } = await createCurrencyConverter(currency, events.map((event) => event.currency));

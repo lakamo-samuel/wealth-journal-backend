@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { assetCategory } from '../../database/schema/financial.js';
-import { dateSchema, moneySchema } from '../../utils/schemas.js';
+import { dateSchema, moneySchema, pastDateSchema } from '../../utils/schemas.js';
 
 const maxPostgresInteger = 2_147_483_647;
 
@@ -12,7 +12,7 @@ const assetFieldsSchema = z.object({
   acquisitionCost: moneySchema,
   currentValue: moneySchema,
   acquiredAt: dateSchema.nullable().optional(),
-  valuationDate: dateSchema,
+  valuationDate: pastDateSchema,
   notes: z.string().trim().max(4000).nullable().optional(),
   attributes: z.record(z.string(), z.unknown()),
 });

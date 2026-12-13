@@ -9,16 +9,27 @@ const passwordSchema = z
     message: 'Password must be at most 72 bytes',
   });
 
+const existingPasswordSchema = z.string().min(1).max(72);
+
+export const displayNameSchema = z.string().trim().min(2).max(80);
+
 export const registerSchema = z.object({
   email: emailSchema,
   password: passwordSchema,
-  displayName: z.string().trim().min(2).max(80),
+  displayName: displayNameSchema,
 });
 
 export const loginSchema = z.object({
   email: emailSchema,
-  password: z.string().min(1).max(72),
+  password: existingPasswordSchema,
 });
+
+export const changePasswordSchema = z.object({
+  currentPassword: existingPasswordSchema,
+  newPassword: passwordSchema,
+});
+
+export const deleteAccountSchema = z.object({ password: existingPasswordSchema });
 
 export const forgotPasswordSchema = z.object({
   email: emailSchema,
@@ -32,6 +43,7 @@ export const resetPasswordSchema = z.object({
 
 export const refreshSchema = z.object({ refreshToken: z.string().min(1) });
 
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type RegisterInput = z.infer<typeof registerSchema>;
