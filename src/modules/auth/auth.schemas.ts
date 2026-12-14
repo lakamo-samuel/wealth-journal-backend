@@ -11,7 +11,15 @@ const passwordSchema = z
 
 const existingPasswordSchema = z.string().min(1).max(72);
 
-export const displayNameSchema = z.string().trim().min(2).max(80);
+const displayNameSchema = z.string().trim().min(2).max(80);
+
+// Base64 of every JPEG starts with /9j/. The app sends about 40 KB, so this limit only stops misuse.
+const avatarSchema = z.string().max(150_000).regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/, 'Use a JPEG image');
+
+export const updateProfileSchema = z
+  .object({ displayName: displayNameSchema, avatar: avatarSchema.nullable() })
+  .partial()
+  .refine((input) => Object.keys(input).length > 0, { message: 'Nothing to update' });
 
 export const registerSchema = z.object({
   email: emailSchema,
@@ -43,6 +51,7 @@ export const resetPasswordSchema = z.object({
 
 export const refreshSchema = z.object({ refreshToken: z.string().min(1) });
 
+export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;

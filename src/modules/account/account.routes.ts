@@ -1,13 +1,10 @@
 import { Router } from 'express';
-import { z } from 'zod';
 
 import { createRateLimiter } from '../../utils/rate-limiter.js';
 import { requireAuth } from '../auth/auth.middleware.js';
-import { changePasswordSchema, deleteAccountSchema, displayNameSchema } from '../auth/auth.schemas.js';
+import { changePasswordSchema, deleteAccountSchema, updateProfileSchema } from '../auth/auth.schemas.js';
 import { changePassword, deleteAccount, logoutEverywhere } from '../auth/auth.service.js';
 import { exportAccount, updateProfile } from './account.service.js';
-
-const updateProfileSchema = z.object({ displayName: displayNameSchema });
 
 export const accountRouter = Router();
 
@@ -17,8 +14,8 @@ accountRouter.use(requireAuth);
 const passwordRateLimit = createRateLimiter(15, 10);
 
 accountRouter.patch('/', async (request, response) => {
-  const { displayName } = updateProfileSchema.parse(request.body);
-  const data = await updateProfile(request.auth!.userId, displayName);
+  const input = updateProfileSchema.parse(request.body);
+  const data = await updateProfile(request.auth!.userId, input);
   response.status(200).json({ data });
 });
 

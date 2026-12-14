@@ -43,6 +43,20 @@
       "when": 1797000000000,
       "tag": "0005_smart_crystal_cupcake",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797164274811,
+      "tag": "0006_milestone_celebrations",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797168803066,
+      "tag": "0007_profile_photo",
+      "breakpoints": true
     }
   ]
 }

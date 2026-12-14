@@ -1,4 +1,4 @@
-import { pgEnum, pgTable, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
+import { pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
 
 export const appearanceMode = pgEnum('appearance_mode', ['light', 'dark', 'system']);
 
@@ -8,6 +8,8 @@ export const users = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     email: varchar('email', { length: 320 }).notNull(),
     displayName: varchar('display_name', { length: 80 }).notNull(),
+    /** A small square JPEG as a data URI, sent along with the user. */
+    avatar: text('avatar'),
     passwordHash: varchar('password_hash', { length: 255 }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),

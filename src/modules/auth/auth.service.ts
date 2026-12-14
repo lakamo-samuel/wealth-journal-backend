@@ -111,7 +111,7 @@ function verifyRefreshToken(token: string, ignoreExpiration = false): RefreshCla
 }
 
 export function safeUser(user: typeof users.$inferSelect) {
-  return { id: user.id, email: user.email, displayName: user.displayName };
+  return { id: user.id, email: user.email, displayName: user.displayName, avatar: user.avatar };
 }
 
 /** Starts a signed-in session for a new device. */

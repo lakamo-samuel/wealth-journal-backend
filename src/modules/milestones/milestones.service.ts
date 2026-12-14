@@ -1,5 +1,5 @@
 import { Decimal } from 'decimal.js';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm';
 
 import { db } from '../../database/index.js';
 import { wealthMilestones } from '../../database/schema/financial.js';
@@ -75,6 +75,21 @@ export async function updateMilestone(userId: string, milestoneId: string, input
     .where(eq(wealthMilestones.id, milestoneId));
 
   return getMilestone(userId, milestoneId);
+}
+
+/** Remembers that the achievement was shown, so that it is celebrated once across all devices. */
+export async function markMilestoneCelebrated(userId: string, milestoneId: string) {
+  await db
+    .update(wealthMilestones)
+    .set({ celebratedAt: new Date() })
+    .where(
+      and(
+        eq(wealthMilestones.id, milestoneId),
+        eq(wealthMilestones.userId, userId),
+        isNotNull(wealthMilestones.rewardGrantedAt),
+        isNull(wealthMilestones.celebratedAt)
+      )
+    );
 }
 
 export async function deleteMilestone(userId: string, milestoneId: string) {

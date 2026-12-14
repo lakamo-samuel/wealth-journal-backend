@@ -160,6 +160,7 @@ export const wealthMilestones = pgTable(
     targetDate: date('target_date'),
     achievedAt: timestamp('achieved_at', { withTimezone: true }),
     rewardGrantedAt: timestamp('reward_granted_at', { withTimezone: true }),
+    celebratedAt: timestamp('celebrated_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },

@@ -63,6 +63,27 @@ describe('milestones', () => {
     expect((await account.patch(path, { title: 'Renamed' })).data.title).toBe('Renamed');
   });
 
+  it('are marked as celebrated once, by their owner, after being achieved', async () => {
+    const pending = await addMilestone('2000.00');
+    await addAsset(account);
+    const achieved = await addMilestone('800.00');
+    const stranger = await createAccount();
+    const celebratedAt = async (id: string) =>
+      (await account.get('/milestones')).data.find((milestone: { id: string }) => milestone.id === id).celebratedAt;
+
+    await stranger.post(`/milestones/${achieved.id}/celebrated`);
+    expect(await celebratedAt(achieved.id)).toBeNull();
+
+    expect((await account.post(`/milestones/${achieved.id}/celebrated`)).status).toBe(204);
+    const first = await celebratedAt(achieved.id);
+    expect(first).toEqual(expect.any(String));
+    await account.post(`/milestones/${achieved.id}/celebrated`);
+    expect(await celebratedAt(achieved.id)).toBe(first);
+
+    await account.post(`/milestones/${pending.id}/celebrated`);
+    expect(await celebratedAt(pending.id)).toBeNull();
+  });
+
   it('keep the target currency when only the title changes', async () => {
     const milestone = await addMilestone('2000.00');
     await account.patch('/settings', { currency: 'USD' });

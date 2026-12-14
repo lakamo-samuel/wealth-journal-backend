@@ -27,6 +27,25 @@ it('changes the display name everywhere it is returned', async () => {
   expect((await account.patch('/account', { displayName: ' ' })).status).toBe(400);
 });
 
+describe('the profile photo', () => {
+  const photo = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+
+  it('is returned with the user until it is removed', async () => {
+    expect(account.user.avatar).toBeNull();
+    expect(await account.patch('/account', { avatar: photo })).toMatchObject({ status: 200, data: { avatar: photo, displayName: account.user.displayName } });
+    expect((await login(account.user.email)).data.user.avatar).toBe(photo);
+    expect((await account.get('/account/export')).data.account.avatar).toBe(photo);
+
+    expect((await account.patch('/account', { avatar: null })).data.avatar).toBeNull();
+  });
+
+  it('must be a small JPEG', async () => {
+    const invalid = ['https://example.com/me.jpg', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/jpeg;base64,PHN2Zz4=', photo.replace('==', 'A'.repeat(150_000))];
+    for (const avatar of invalid) expect((await account.patch('/account', { avatar })).status).toBe(400);
+    expect((await account.patch('/account', {})).status).toBe(400);
+  });
+});
+
 describe('changing the password', () => {
   const newPassword = 'a brand new password';
 
