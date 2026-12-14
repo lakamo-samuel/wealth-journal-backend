@@ -8,7 +8,7 @@ export const users = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     email: varchar('email', { length: 320 }).notNull(),
     displayName: varchar('display_name', { length: 80 }).notNull(),
-    /** A small square JPEG as a data URI, sent along with the user. */
+    /** A small square JPEG as a data URI, or the name of one of the app's avatars. */
     avatar: text('avatar'),
     passwordHash: varchar('password_hash', { length: 255 }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),

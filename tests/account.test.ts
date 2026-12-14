@@ -39,8 +39,12 @@ describe('the profile photo', () => {
     expect((await account.patch('/account', { avatar: null })).data.avatar).toBeNull();
   });
 
-  it('must be a small JPEG', async () => {
-    const invalid = ['https://example.com/me.jpg', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/jpeg;base64,PHN2Zz4=', photo.replace('==', 'A'.repeat(150_000))];
+  it('can be one of the app’s avatars instead', async () => {
+    expect(await account.patch('/account', { avatar: 'avatar-3' })).toMatchObject({ status: 200, data: { avatar: 'avatar-3' } });
+  });
+
+  it('must be a small JPEG or an avatar name', async () => {
+    const invalid = ['avatar-', 'avatar-3.png', 'https://example.com/me.jpg', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/jpeg;base64,PHN2Zz4=', photo.replace('==', 'A'.repeat(150_000))];
     for (const avatar of invalid) expect((await account.patch('/account', { avatar })).status).toBe(400);
     expect((await account.patch('/account', {})).status).toBe(400);
   });

@@ -14,10 +14,12 @@ const existingPasswordSchema = z.string().min(1).max(72);
 const displayNameSchema = z.string().trim().min(2).max(80);
 
 // Base64 of every JPEG starts with /9j/. The app sends about 40 KB, so this limit only stops misuse.
-const avatarSchema = z.string().max(150_000).regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/, 'Use a JPEG image');
+const photoSchema = z.string().max(150_000).regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/, 'Use a JPEG image');
+// The name of an avatar that ships with the app.
+const avatarNameSchema = z.string().regex(/^avatar-\d{1,2}$/);
 
 export const updateProfileSchema = z
-  .object({ displayName: displayNameSchema, avatar: avatarSchema.nullable() })
+  .object({ displayName: displayNameSchema, avatar: z.union([photoSchema, avatarNameSchema]).nullable() })
   .partial()
   .refine((input) => Object.keys(input).length > 0, { message: 'Nothing to update' });
 
