@@ -6,6 +6,7 @@ import { createCurrencyConverter } from '../../domain/financial/exchange-rates.j
 import { replayFinancialHistory } from '../../domain/financial/history.js';
 import { calculateFinancialPosition } from '../../domain/financial/money.js';
 import { getAccountCurrency } from '../../utils/account.js';
+import { markReachedChallengeGoals } from '../challenges/challenges.service.js';
 import { latestCalendarDate } from '../../utils/date.js';
 
 export async function getWealthSummary(userId: string) {
@@ -31,6 +32,7 @@ export async function getWealthSummary(userId: string) {
     liabilityRows.map((row) => convert(row.value, row.currency))
   );
   await grantReachedMilestones(userId, currency, position.netWorth);
+  await markReachedChallengeGoals(userId, currency, position.netWorth);
 
   return { currency, conversionRateDate: rateDate, ...position };
 }

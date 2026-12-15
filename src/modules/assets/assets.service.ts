@@ -7,13 +7,11 @@ import {
   assets,
   financialActivities,
 } from '../../database/schema/financial.js';
+import { todayUtc } from '../../utils/date.js';
 import { HttpError } from '../../utils/http-error.js';
 import { getAccountCurrency } from '../../utils/account.js';
 import type { AssetFilters, CreateAssetInput, UpdateAssetInput } from './assets.schemas.js';
 
-function todayUtc() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 function selectAsset(executor: Pick<typeof db, 'select'>, userId: string, assetId: string) {
   return executor

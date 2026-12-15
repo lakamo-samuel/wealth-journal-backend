@@ -57,6 +57,13 @@
       "when": 1797168803066,
       "tag": "0007_profile_photo",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797350905277,
+      "tag": "0008_challenges",
+      "breakpoints": true
     }
   ]
 }
