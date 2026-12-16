@@ -1,0 +1,1 @@
+ALTER TABLE "challenges" ADD COLUMN "capacity" smallint DEFAULT 10 NOT NULL;

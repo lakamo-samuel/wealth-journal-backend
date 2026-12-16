@@ -7,10 +7,12 @@ import jwt, { type JwtPayload } from 'jsonwebtoken';
 import { env } from '../../config/env.js';
 import { db } from '../../database/index.js';
 import { authSessions } from '../../database/schema/auth-sessions.js';
+import { pushTokens } from '../../database/schema/challenges.js';
 import { assetValuations, liabilityPayments } from '../../database/schema/financial.js';
 import { passwordResetCodes } from '../../database/schema/password-reset-codes.js';
 import { userSettings, users } from '../../database/schema/users.js';
 import { requireAccount } from '../../utils/account.js';
+import { avatarOf } from '../../utils/avatar.js';
 import { HttpError } from '../../utils/http-error.js';
 import type { ChangePasswordInput, ForgotPasswordInput, LoginInput, RegisterInput, ResetPasswordInput } from './auth.schemas.js';
 import { sendPasswordChangedNotice } from './password-reset-email.js';
@@ -111,7 +113,7 @@ function verifyRefreshToken(token: string, ignoreExpiration = false): RefreshCla
 }
 
 export function safeUser(user: typeof users.$inferSelect) {
-  return { id: user.id, email: user.email, displayName: user.displayName, avatar: user.avatar };
+  return { id: user.id, email: user.email, displayName: user.displayName, avatar: avatarOf(user.id, user.avatar) };
 }
 
 /** Starts a signed-in session for a new device. */
@@ -121,11 +123,13 @@ async function startSession(executor: Pick<typeof db, 'insert'>, user: typeof us
   return { user: safeUser(user), tokens: publicTokens(tokens) };
 }
 
-async function revokeSessions(executor: Pick<typeof db, 'update'>, userId: string) {
+/** Signs every device out. Their push addresses go too, so that signed-out phones stop receiving notifications. */
+async function revokeSessions(executor: Pick<typeof db, 'update' | 'delete'>, userId: string) {
   await executor
     .update(authSessions)
     .set({ revokedAt: new Date() })
     .where(and(eq(authSessions.userId, userId), isNull(authSessions.revokedAt)));
+  await executor.delete(pushTokens).where(eq(pushTokens.userId, userId));
 }
 
 /** Locks the account and confirms the person using it knows its password. */

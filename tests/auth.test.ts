@@ -9,7 +9,7 @@ describe('registration and sign-in', () => {
     const email = uniqueEmail();
     const registered = await request('POST', '/auth/register', { email, password, displayName: 'Ada' });
     expect(registered.status).toBe(201);
-    expect(registered.data.user).toEqual({ id: expect.any(String), email, displayName: 'Ada', avatar: null });
+    expect(registered.data.user).toEqual({ id: expect.any(String), email, displayName: 'Ada', avatar: expect.stringMatching(/^avatar-[1-8]$/) });
 
     expect((await login(email.toUpperCase())).status).toBe(200);
   });

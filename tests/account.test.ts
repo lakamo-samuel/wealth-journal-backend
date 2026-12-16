@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { db } from '../src/database/index.js';
+import { pushTokens } from '../src/database/schema/challenges.js';
 import { assets, assetValuations, financialActivities, liabilities, liabilityPayments, wealthMilestones } from '../src/database/schema/financial.js';
 import { latestCalendarDate } from '../src/utils/date.js';
 import { addAsset, addLiability, createAccount, daysFromToday, login, password, refresh, useApi, type Account } from './helpers.js';
@@ -31,12 +32,13 @@ describe('the profile photo', () => {
   const photo = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
 
   it('is returned with the user until it is removed', async () => {
-    expect(account.user.avatar).toBeNull();
+    const defaultAvatar = account.user.avatar;
+    expect(defaultAvatar).toMatch(/^avatar-[1-8]$/);
     expect(await account.patch('/account', { avatar: photo })).toMatchObject({ status: 200, data: { avatar: photo, displayName: account.user.displayName } });
     expect((await login(account.user.email)).data.user.avatar).toBe(photo);
     expect((await account.get('/account/export')).data.account.avatar).toBe(photo);
 
-    expect((await account.patch('/account', { avatar: null })).data.avatar).toBeNull();
+    expect((await account.patch('/account', { avatar: null })).data.avatar).toBe(defaultAvatar);
   });
 
   it('can be one of the app’s avatars instead', async () => {
@@ -71,14 +73,16 @@ describe('changing the password', () => {
   });
 });
 
-it('signs out every device of this account only', async () => {
+it('signs out every device of this account only, and stops their notifications', async () => {
   const otherDevice = (await login(account.user.email)).data.tokens;
+  await account.post('/notifications/push-token', { token: 'ExponentPushToken[device-of-this-account]' });
   const stranger = await createAccount();
   expect((await account.post('/account/logout-everywhere')).status).toBe(204);
 
   expect((await refresh(account.tokens.refreshToken)).status).toBe(401);
   expect((await refresh(otherDevice.refreshToken)).status).toBe(401);
   expect((await refresh(stranger.tokens.refreshToken)).status).toBe(200);
+  expect(await db.select().from(pushTokens).where(eq(pushTokens.userId, account.user.id))).toEqual([]);
 });
 
 it('exports only this account, with archived records and without credentials', async () => {

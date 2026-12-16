@@ -6,6 +6,8 @@ import { ZodError } from 'zod';
 import { env } from './config/env.js';
 import { accountRouter } from './modules/account/account.routes.js';
 import { challengesRouter } from './modules/challenges/challenges.routes.js';
+import { notificationsRouter } from './modules/notifications/notifications.routes.js';
+import { invitePageRouter } from './modules/challenges/invite-page.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { assetsRouter } from './modules/assets/assets.routes.js';
 import { liabilitiesRouter } from './modules/liabilities/liabilities.routes.js';
@@ -33,9 +35,12 @@ app.use('/api/v1/assets', assetsRouter);
 app.use('/api/v1/liabilities', liabilitiesRouter);
 app.use('/api/v1/milestones', milestonesRouter);
 app.use('/api/v1/challenges', challengesRouter);
+app.use('/api/v1/notifications', notificationsRouter);
 app.use('/api/v1/wealth', wealthRouter);
 app.use('/api/v1/activities', activitiesRouter);
 app.use('/api/v1/settings', settingsRouter);
+
+app.use(invitePageRouter);
 
 app.get('/api/v1/health', (_request, response) => {
   response.status(200).json({ data: { status: 'ok' } });

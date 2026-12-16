@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "challenges:public": "tsx src/scripts/create-public-challenge.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

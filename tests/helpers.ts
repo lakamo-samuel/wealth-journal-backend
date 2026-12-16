@@ -42,6 +42,9 @@ export async function request(method: string, path: string, body?: unknown, toke
   return { status: response.status, data: json.data, error: json.error };
 }
 
+/** The server's address without /api/v1, for pages served outside the API. */
+export const apiOrigin = () => baseUrl.replace(/\/api\/v1$/, '');
+
 export const refresh = (refreshToken: string) => request('POST', '/auth/refresh', { refreshToken });
 export const login = (email: string, withPassword = password) =>
   request('POST', '/auth/login', { email, password: withPassword });
@@ -49,8 +52,8 @@ export const login = (email: string, withPassword = password) =>
 export const uniqueEmail = () => `${randomUUID()}@example.com`;
 
 /** Creates an account without using the HTTP route, which is rate limited, and returns a signed-in client. */
-export async function createAccount() {
-  const { user, tokens } = await register({ email: uniqueEmail(), password, displayName: 'Test User' });
+export async function createAccount(displayName = 'Test User') {
+  const { user, tokens } = await register({ email: uniqueEmail(), password, displayName });
   const send = (method: string) => (path: string, body?: unknown) => request(method, path, body, tokens.accessToken);
   return { user, tokens, get: send('GET'), post: send('POST'), patch: send('PATCH'), delete: send('DELETE') };
 }
