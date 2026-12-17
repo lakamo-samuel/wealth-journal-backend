@@ -9,7 +9,16 @@ import { getAccountCurrency } from '../../utils/account.js';
 import { markReachedChallengeGoals } from '../challenges/challenges.service.js';
 import { latestCalendarDate } from '../../utils/date.js';
 
+/** Net worth and totals, and records any goal or challenge reached along the way. */
 export async function getWealthSummary(userId: string) {
+  const summary = await calculateWealthSummary(userId);
+  await grantReachedMilestones(userId, summary.currency, summary.netWorth);
+  await markReachedChallengeGoals(userId, summary.currency, summary.netWorth);
+  return summary;
+}
+
+/** Net worth and totals, without recording anything. */
+export async function calculateWealthSummary(userId: string) {
   const currency = await getAccountCurrency(userId);
 
   const [assetRows, liabilityRows] = await Promise.all([
@@ -31,9 +40,6 @@ export async function getWealthSummary(userId: string) {
     assetRows.map((row) => convert(row.value, row.currency)),
     liabilityRows.map((row) => convert(row.value, row.currency))
   );
-  await grantReachedMilestones(userId, currency, position.netWorth);
-  await markReachedChallengeGoals(userId, currency, position.netWorth);
-
   return { currency, conversionRateDate: rateDate, ...position };
 }
 

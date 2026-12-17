@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 
 import { db } from '../../database/index.js';
 import { assets, assetValuations, financialActivities, liabilities, liabilityPayments, wealthMilestones } from '../../database/schema/financial.js';
+import { challengeParticipants, challenges } from '../../database/schema/challenges.js';
 import { users } from '../../database/schema/users.js';
 import { getAccountCurrency, requireAccount } from '../../utils/account.js';
 import type { UpdateProfileInput } from '../auth/auth.schemas.js';
@@ -29,6 +30,25 @@ export async function exportAccount(userId: string) {
     liabilityPayments: await rowsOf(liabilityPayments),
     milestones: await rowsOf(wealthMilestones),
     activities: await rowsOf(financialActivities),
+    // Only this account's own part in each challenge; nothing about the other people in it.
+    challenges: await db
+      .select({
+        title: challenges.title,
+        mode: challenges.mode,
+        measure: challenges.measure,
+        targetAmount: challenges.targetAmount,
+        currency: challenges.currency,
+        endsOn: challenges.endsOn,
+        status: challengeParticipants.status,
+        team: challengeParticipants.team,
+        startNetWorth: challengeParticipants.startNetWorth,
+        joinedAt: challengeParticipants.joinedAt,
+        reachedAt: challengeParticipants.reachedAt,
+      })
+      .from(challengeParticipants)
+      .innerJoin(challenges, eq(challenges.id, challengeParticipants.challengeId))
+      .where(eq(challengeParticipants.userId, userId))
+      .orderBy(challengeParticipants.joinedAt),
   };
 }
 

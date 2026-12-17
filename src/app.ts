@@ -8,6 +8,7 @@ import { accountRouter } from './modules/account/account.routes.js';
 import { challengesRouter } from './modules/challenges/challenges.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
 import { invitePageRouter } from './modules/challenges/invite-page.js';
+import { legalApiRouter, legalPagesRouter } from './modules/legal/legal.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { assetsRouter } from './modules/assets/assets.routes.js';
 import { liabilitiesRouter } from './modules/liabilities/liabilities.routes.js';
@@ -23,6 +24,7 @@ export const app = express();
 const allowedOrigins = env.CORS_ORIGINS.split(',').map((origin) => origin.trim());
 
 app.disable('x-powered-by');
+app.set('trust proxy', env.TRUST_PROXY_HOPS);
 app.use(helmet());
 app.use(cors({ origin: allowedOrigins }));
 app.use(express.json({ limit: '1mb' }));
@@ -40,7 +42,9 @@ app.use('/api/v1/wealth', wealthRouter);
 app.use('/api/v1/activities', activitiesRouter);
 app.use('/api/v1/settings', settingsRouter);
 
+app.use('/api/v1/legal', legalApiRouter);
 app.use(invitePageRouter);
+app.use(legalPagesRouter);
 
 app.get('/api/v1/health', (_request, response) => {
   response.status(200).json({ data: { status: 'ok' } });

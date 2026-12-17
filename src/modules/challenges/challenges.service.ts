@@ -14,13 +14,13 @@ import { todayUtc } from '../../utils/date.js';
 import { avatarOf } from '../../utils/avatar.js';
 import { HttpError } from '../../utils/http-error.js';
 import { notify } from '../notifications/push.js';
-import { getWealthSummary } from '../wealth/wealth.service.js';
+import { calculateWealthSummary, getWealthSummary } from '../wealth/wealth.service.js';
 import type { ChallengeGoalInput, CreateChallengeInput } from './challenges.schemas.js';
 
 /*
- * Everyone races to the same goal. It counts either what their net worth grows by after joining ('growth',
- * so everyone starts at zero whatever they already own) or their whole net worth ('reach'). In a race the first to reach it wins; in teams, the first team whose
- * members have all reached it wins. Public challenges have no winner: they count how many get there.
+ * Everyone races to the same goal. It counts either what their net worth grows by once the race starts
+ * ('growth', so everyone starts at zero whatever they already own) or their whole net worth ('reach').
+ * In a race the first to reach it wins; in teams, the first team whose members have all reached it wins. Public challenges have no winner: they count how many get there.
  *
  * Nothing about anyone's money is shared. Others only learn whether, and when, someone reached the goal.
  * With a shared target even a percentage would give a net worth away, so only your own is returned,
@@ -50,13 +50,16 @@ export async function listChallenges(userId: string) {
 }
 
 export async function getChallenge(userId: string, challengeId: string) {
-  const [challenge] = await db.select().from(challenges).where(eq(challenges.id, challengeId)).limit(1);
-  const described = challenge && (await describeChallenge(challenge, userId, new Map()));
-  // Someone who is not taking part learns nothing, not even that the challenge exists.
-  if (!described?.participants.some((participant) => participant.isMe)) {
-    throw new HttpError(404, 'CHALLENGE_NOT_FOUND', 'Challenge was not found');
-  }
-  return described;
+  // Membership is checked first: someone not taking part learns nothing, not even that the challenge exists,
+  // and does not get to set off the work of describing it.
+  const [row] = await db
+    .select({ challenge: challenges })
+    .from(challengeParticipants)
+    .innerJoin(challenges, eq(challenges.id, challengeParticipants.challengeId))
+    .where(and(eq(challengeParticipants.challengeId, challengeId), eq(challengeParticipants.userId, userId)))
+    .limit(1);
+  if (!row) throw new HttpError(404, 'CHALLENGE_NOT_FOUND', 'Challenge was not found');
+  return describeChallenge(row.challenge, userId, new Map());
 }
 
 export async function createChallenge(userId: string, input: CreateChallengeInput) {
@@ -118,6 +121,7 @@ export async function listFeaturedChallenges(userId: string) {
   return Promise.all(running.map(async (challenge) => ({
     id: challenge.id,
     title: challenge.title,
+    measure: challenge.measure,
     targetAmount: challenge.targetAmount,
     currency: challenge.currency,
     endsOn: challenge.endsOn,
@@ -186,7 +190,9 @@ export async function acceptInvitation(userId: string, challengeId: string) {
   await requireGoalAhead(userId, invitation.challenge, invitation.challenge.currency);
   const startNetWorth = await startingPointFor(userId, invitation.challenge, invitation.challenge.currency);
 
+  const wasStarted = hasStarted(invitation.challenge, await loadMembers(challengeId));
   await db.update(challengeParticipants).set({ status: 'joined', joinedAt: new Date(), startNetWorth }).where(eq(challengeParticipants.id, invitation.id));
+  await startRaceIfJustStarted(invitation.challenge, wasStarted);
   await announceJoin(userId, invitation.challenge);
   return getChallenge(userId, challengeId);
 }
@@ -217,7 +223,10 @@ export async function markReachedChallengeGoals(userId: string, currency: string
     .from(challengeParticipants)
     .innerJoin(challenges, eq(challenges.id, challengeParticipants.challengeId))
     .where(and(eq(challengeParticipants.userId, userId), eq(challengeParticipants.status, 'joined'), isNull(challengeParticipants.reachedAt)));
-  const running = pending.filter(({ challenge }) => !isOver(challenge));
+  const open = pending.filter(({ challenge }) => !isOver(challenge));
+  // A race only counts once it has started, so nobody wins while waiting for others to join.
+  const started = await Promise.all(open.map(async ({ challenge }) => challenge.isPublic || hasStarted(challenge, await loadMembers(challenge.id))));
+  const running = open.filter((_, index) => started[index]);
   const { convertExact } = await createCurrencyConverter(currency, running.map(({ challenge }) => challenge.currency));
   const reached = running.filter(({ challenge, startNetWorth }) => convertExact(challenge.targetAmount, challenge.currency).lte(countedAmount(netWorth, startNetWorth, challenge.currency, convertExact)));
   if (!reached.length) return;
@@ -349,8 +358,29 @@ function statusOf(challenge: Challenge, members: Member[], result: Result, me: M
   if (result.winner || result.winningTeam || isOver(challenge)) return 'finished';
   if (challenge.isPublic) return 'running';
   const joined = members.filter((member) => member.status === 'joined');
-  if (challenge.mode === 'teams') return [1, 2].every((team) => joined.some((member) => member.team === team)) ? 'running' : 'waiting';
-  return joined.length < 2 ? 'waiting' : 'running';
+  return hasStarted(challenge, members) ? 'running' : 'waiting';
+}
+
+/** A race needs two people, and a team challenge someone on each team. */
+function hasStarted(challenge: Pick<Challenge, 'mode'>, members: Pick<Member, 'status' | 'team'>[]) {
+  const joined = members.filter((member) => member.status === 'joined');
+  if (challenge.mode === 'teams') return [1, 2].every((team) => joined.some((member) => member.team === team));
+  return joined.length >= 2;
+}
+
+/**
+ * When a race starts, growth is measured from that moment for everyone, so whoever waited longest for the
+ * others to join gets no head start. Joining a race that has already started keeps the joiner's own start.
+ */
+async function startRaceIfJustStarted(challenge: Challenge, wasStarted: boolean) {
+  if (challenge.isPublic || challenge.measure !== 'growth' || wasStarted) return;
+  const members = await loadMembers(challenge.id);
+  if (!hasStarted(challenge, members)) return;
+  const joined = members.filter((member) => member.status === 'joined');
+  await Promise.all(joined.map(async (member) => {
+    const startNetWorth = await startingPointFor(member.userId, challenge, challenge.currency);
+    await db.update(challengeParticipants).set({ startNetWorth }).where(eq(challengeParticipants.id, member.id));
+  }));
 }
 
 async function addParticipant(userId: string, challenge: Challenge, team: 1 | 2 | null) {
@@ -358,6 +388,7 @@ async function addParticipant(userId: string, challenge: Challenge, team: 1 | 2 
   await requireGoalAhead(userId, challenge, challenge.currency);
   const startNetWorth = await startingPointFor(userId, challenge, challenge.currency);
 
+  const wasStarted = hasStarted(challenge, await loadMembers(challenge.id));
   await db.transaction(async (transaction) => {
     // Locks the challenge so that people joining at once cannot overfill it.
     await transaction.select({ id: challenges.id }).from(challenges).where(eq(challenges.id, challenge.id)).for('update');
@@ -378,6 +409,7 @@ async function addParticipant(userId: string, challenge: Challenge, team: 1 | 2 
     }
     await transaction.insert(challengeParticipants).values({ challengeId: challenge.id, userId, team, startNetWorth });
   });
+  await startRaceIfJustStarted(challenge, wasStarted);
   if (!challenge.isPublic) await announceJoin(userId, challenge);
 }
 
@@ -405,7 +437,7 @@ async function announceReached(userId: string, challenge: Challenge, before: Mem
   } else if (!wasDecided && result.winningTeam) {
     const team = teamNamesOf(challenge, members)![result.winningTeam - 1];
     void notify(members.filter((member) => member.status === 'joined').map((member) => member.userId), { title: `${team} won “${challenge.title}”`, body: 'Every member reached the goal.', url });
-  } else {
+  } else if (!wasDecided) {
     void notify(others(members, userId), { title: `${name} reached the goal`, body: `In “${challenge.title}”. Keep going!`, url });
   }
 }
@@ -493,7 +525,8 @@ function countedAmount(netWorth: string, startNetWorth: string | null, challenge
 /** Net worth today in the challenge's currency, as the starting point for growth; nothing for challenges that count the total. */
 async function startingPointFor(userId: string, challenge: Pick<Challenge, 'measure'>, challengeCurrency: string) {
   if (challenge.measure !== 'growth') return null;
-  const { netWorth, currency } = await getWealthSummary(userId);
+  // Taking a starting point must not count as reaching anything, which an earlier one might suggest.
+  const { netWorth, currency } = await calculateWealthSummary(userId);
   const { convertExact } = await createCurrencyConverter(challengeCurrency, [currency]);
   return asMoney(convertExact(netWorth, currency));
 }

@@ -112,6 +112,18 @@ describe('counting growth', () => {
     expect((await host.get(`/challenges/${challenge.id}`)).data.participants[0].percentage).toBe(0);
   });
 
+  it('gives nobody a head start while waiting for others to join', async () => {
+    const challenge = (await host.post('/challenges', growthGoal)).data;
+    await addAsset(host, { currentValue: '600000.00' });
+    // Alone, the starter cannot win, however much they grow.
+    expect((await host.get(`/challenges/${challenge.id}`)).data).toMatchObject({ status: 'waiting', winnerId: null });
+
+    await guest.post('/challenges/join', { code: challenge.inviteCode });
+    const started = (await host.get(`/challenges/${challenge.id}`)).data;
+    expect(started).toMatchObject({ status: 'running', winnerId: null });
+    expect(started.participants.find((participant: { isMe: boolean }) => participant.isMe).percentage).toBe(0);
+  });
+
   it('lets anyone join, however much they already have', async () => {
     await addAsset(guest, { currentValue: '9000000.00' });
     const challenge = (await host.post('/challenges', growthGoal)).data;
@@ -143,6 +155,8 @@ describe('privacy', () => {
     const challenge = await startChallenge();
     const stranger = await createAccount();
     expect((await stranger.get(`/challenges/${challenge.id}`)).status).toBe(404);
+    expect((await stranger.post(`/challenges/${challenge.id}/accept`)).status).toBe(404);
+    expect((await stranger.post(`/challenges/${challenge.id}/rematch`, { title: 'x', targetAmount: '9.00', endsOn: daysFromToday(9) })).status).toBe(404);
     expect((await stranger.get('/challenges')).data).toEqual([]);
   });
 });
@@ -265,7 +279,7 @@ describe('rematches', () => {
 describe('featured challenges', () => {
   it('can be joined by anyone and name nobody but yourself', async () => {
     const featured = await createPublicChallenge({ title: 'January Sprint', measure: 'reach', targetAmount: '1000000.00', endsOn: daysFromToday(30), currency: 'NGN' });
-    expect((await host.get('/challenges/featured')).data.find((item: { id: string }) => item.id === featured.id)).toMatchObject({ isMember: false, counts: { joined: 0, reached: 0 } });
+    expect((await host.get('/challenges/featured')).data.find((item: { id: string }) => item.id === featured.id)).toMatchObject({ measure: 'reach', isMember: false, counts: { joined: 0, reached: 0 } });
 
     await host.post(`/challenges/${featured.id}/join`);
     await guest.post(`/challenges/${featured.id}/join`);

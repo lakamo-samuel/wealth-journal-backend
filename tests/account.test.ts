@@ -20,6 +20,7 @@ async function fillAccount(owner: Account) {
   const liability = await addLiability(owner);
   await owner.post(`/liabilities/${liability.id}/payments`, { amount: '10.00', paidAt: daysFromToday(0) });
   await owner.post('/milestones', { title: 'Goal', targetAmount: '9000.00' });
+  await owner.post('/challenges', { mode: 'race', title: 'Race', targetAmount: '9000.00', endsOn: daysFromToday(30) });
 }
 
 it('changes the display name everywhere it is returned', async () => {
@@ -95,7 +96,8 @@ it('exports only this account, with archived records and without credentials', a
   expect(status).toBe(200);
   expect(data.account).toMatchObject({ email: account.user.email, currency: 'NGN' });
   expect(data.assets).toMatchObject([{ id: asset.id, archivedAt: expect.any(String) }]);
-  for (const key of ['assetValuations', 'liabilities', 'liabilityPayments', 'milestones']) expect(data[key]).toHaveLength(1);
+  for (const key of ['assetValuations', 'liabilities', 'liabilityPayments', 'milestones', 'challenges']) expect(data[key]).toHaveLength(1);
+  expect(data.challenges[0]).toMatchObject({ title: 'Race', measure: 'growth', status: 'joined' });
   expect(JSON.stringify(data)).not.toMatch(/password|token/i);
 });
 

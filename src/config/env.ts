@@ -6,6 +6,15 @@ const environmentSchema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.string().url(),
   CORS_ORIGINS: z.string().default('http://localhost:8081'),
+  /**
+   * How many proxies sit in front of the server, such as a hosting platform's load balancer. Without it every
+   * request seems to come from the proxy, so rate limits would be shared by all users. 0 when run directly.
+   */
+  /** Shown in the privacy policy and terms as the way to reach whoever runs the app. */
+  SUPPORT_EMAIL: z.preprocess((value) => value === '' ? undefined : value, z.email().optional()),
+  /** The person or company that runs the app, as named in the privacy policy and terms. */
+  OPERATOR_NAME: z.string().trim().min(1).default('the Wealth Journal team'),
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
   ACCESS_TOKEN_SECRET: z.string().min(32),
   REFRESH_TOKEN_SECRET: z.string().min(32),
   PASSWORD_RESET_SECRET: z.string().min(32).optional(),
