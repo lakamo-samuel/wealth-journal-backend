@@ -5,7 +5,7 @@ import { db } from '../src/database/index.js';
 import { challenges } from '../src/database/schema/challenges.js';
 import { sentPushes } from './network.setup.js';
 import { createPublicChallenge } from '../src/modules/challenges/challenges.service.js';
-import { addAsset, addLiability, apiOrigin, createAccount, daysFromToday, useApi, type Account } from './helpers.js';
+import { addAsset, addLiability, createAccount, daysFromToday, request, useApi, type Account } from './helpers.js';
 
 useApi();
 
@@ -302,15 +302,13 @@ it('counts your wins', async () => {
   expect((await guest.get('/challenges/achievements')).data).toMatchObject({ challengesPlayed: 1, challengesWon: 0 });
 });
 
-describe('the invite page', () => {
-  it('shows the goal to anyone with the link, safely', async () => {
-    const challenge = (await host.post('/challenges', { ...goal, title: '<script>alert(1)</script> race' })).data;
-    const page = await fetch(`${apiOrigin()}/join/${challenge.inviteCode}`);
-    const html = await page.text();
-    expect(page.status).toBe(200);
-    expect(html).toContain('&#60;script&#62;');
-    expect(html).not.toContain('<script>');
-    expect(html).toContain(`wealthjournal://challenges/join?code=${challenge.inviteCode}`);
-    expect((await fetch(`${apiOrigin()}/join/NOTACODE`)).status).toBe(404);
+describe('the public invite lookup', () => {
+  it('shows the goal to anyone with the code, and nobody’s name', async () => {
+    const challenge = (await host.post('/challenges', goal)).data;
+    const { status, data } = await request('GET', `/invites/${challenge.inviteCode.toLowerCase()}`);
+    expect(status).toBe(200);
+    expect(data).toEqual({ title: goal.title, mode: 'race', measure: 'reach', targetAmount: '1000000.00', currency: 'NGN', endsOn: goal.endsOn });
+    expect((await request('GET', '/invites/ZZZZZZZZ')).status).toBe(404);
+    expect((await request('GET', '/invites/nope')).status).toBe(400);
   });
 });

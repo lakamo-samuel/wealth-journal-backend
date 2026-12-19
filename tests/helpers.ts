@@ -42,9 +42,6 @@ export async function request(method: string, path: string, body?: unknown, toke
   return { status: response.status, data: json.data, error: json.error };
 }
 
-/** The server's address without /api/v1, for pages served outside the API. */
-export const apiOrigin = () => baseUrl.replace(/\/api\/v1$/, '');
-
 export const refresh = (refreshToken: string) => request('POST', '/auth/refresh', { refreshToken });
 export const login = (email: string, withPassword = password) =>
   request('POST', '/auth/login', { email, password: withPassword });

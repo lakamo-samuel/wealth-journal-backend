@@ -15,6 +15,7 @@ import {
   listChallenges,
   listFeaturedChallenges,
   previewChallenge,
+  publicInvite,
   startRematch,
 } from './challenges.service.js';
 
@@ -77,4 +78,15 @@ challengesRouter.delete('/:id/participation', async (request, response) => {
   const id = idSchema.parse(request.params.id);
   await leaveChallenge(request.auth!.userId, id);
   response.status(204).end();
+});
+
+/**
+ * For the website's invite page, which anyone with the link can open without an account. It shows only what the
+ * person sharing the link chose to share: the challenge's name, goal and end date. Nobody is named.
+ */
+export const invitesRouter = Router();
+
+invitesRouter.get('/:code', createRateLimiter(15, 60), async (request, response) => {
+  const code = inviteCodeSchema.parse(request.params.code);
+  response.status(200).json({ data: await publicInvite(code) });
 });

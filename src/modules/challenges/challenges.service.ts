@@ -89,6 +89,12 @@ export async function createPublicChallenge(input: ChallengeGoalInput & { curren
   return challenge;
 }
 
+/** What anyone with the link may see before signing in: the goal, never the people. */
+export async function publicInvite(code: string) {
+  const { title, mode, measure, targetAmount, currency, endsOn } = await findJoinable(code);
+  return { title, mode, measure, targetAmount, currency, endsOn };
+}
+
 /** What someone with the code agrees to by joining. */
 export async function previewChallenge(userId: string, code: string) {
   const challenge = await findJoinable(code);

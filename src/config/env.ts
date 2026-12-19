@@ -10,10 +10,8 @@ const environmentSchema = z.object({
    * How many proxies sit in front of the server, such as a hosting platform's load balancer. Without it every
    * request seems to come from the proxy, so rate limits would be shared by all users. 0 when run directly.
    */
-  /** Shown in the privacy policy and terms as the way to reach whoever runs the app. */
-  SUPPORT_EMAIL: z.preprocess((value) => value === '' ? undefined : value, z.email().optional()),
-  /** The person or company that runs the app, as named in the privacy policy and terms. */
-  OPERATOR_NAME: z.string().trim().min(1).default('the Wealth Journal team'),
+  /** Sentry's address for this project. Without it, error reports are not sent. */
+  SENTRY_DSN: z.preprocess((value) => value === '' ? undefined : value, z.url().optional()),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
   ACCESS_TOKEN_SECRET: z.string().min(32),
   REFRESH_TOKEN_SECRET: z.string().min(32),

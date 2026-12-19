@@ -4,11 +4,10 @@ import helmet from 'helmet';
 import { ZodError } from 'zod';
 
 import { env } from './config/env.js';
+import { sql } from './database/index.js';
 import { accountRouter } from './modules/account/account.routes.js';
-import { challengesRouter } from './modules/challenges/challenges.routes.js';
+import { challengesRouter, invitesRouter } from './modules/challenges/challenges.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
-import { invitePageRouter } from './modules/challenges/invite-page.js';
-import { legalApiRouter, legalPagesRouter } from './modules/legal/legal.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { assetsRouter } from './modules/assets/assets.routes.js';
 import { liabilitiesRouter } from './modules/liabilities/liabilities.routes.js';
@@ -16,6 +15,7 @@ import { milestonesRouter } from './modules/milestones/milestones.routes.js';
 import { wealthRouter } from './modules/wealth/wealth.routes.js';
 import { activitiesRouter } from './modules/activities/activities.routes.js';
 import { settingsRouter } from './modules/settings/settings.routes.js';
+import { reportError } from './instrument.js';
 import { HttpError } from './utils/http-error.js';
 import { createRateLimiter } from './utils/rate-limiter.js';
 
@@ -37,17 +37,20 @@ app.use('/api/v1/assets', assetsRouter);
 app.use('/api/v1/liabilities', liabilitiesRouter);
 app.use('/api/v1/milestones', milestonesRouter);
 app.use('/api/v1/challenges', challengesRouter);
+app.use('/api/v1/invites', invitesRouter);
 app.use('/api/v1/notifications', notificationsRouter);
 app.use('/api/v1/wealth', wealthRouter);
 app.use('/api/v1/activities', activitiesRouter);
 app.use('/api/v1/settings', settingsRouter);
 
-app.use('/api/v1/legal', legalApiRouter);
-app.use(invitePageRouter);
-app.use(legalPagesRouter);
-
-app.get('/api/v1/health', (_request, response) => {
-  response.status(200).json({ data: { status: 'ok' } });
+// For the host's health checks: healthy only while the database answers.
+app.get('/api/v1/health', async (_request, response) => {
+  try {
+    await sql`select 1`;
+    response.status(200).json({ data: { status: 'ok' } });
+  } catch {
+    response.status(503).json({ error: { code: 'UNAVAILABLE', message: 'The database is not reachable' } });
+  }
 });
 
 app.use((_request, response) => {
@@ -91,6 +94,7 @@ const errorHandler: ErrorRequestHandler = (error, request, response, _next) => {
   // Drizzle puts query parameters in its own message, so log only the underlying database error.
   const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
   console.error(`Unhandled API error: ${request.method} ${request.path}`, cause instanceof Error ? cause.stack : cause);
+  reportError(cause);
   response.status(500).json({
     error: { code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected error occurred' },
   });

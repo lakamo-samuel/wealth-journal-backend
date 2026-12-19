@@ -1,3 +1,4 @@
+import './instrument.js';
 import { app } from './app.js';
 import { env } from './config/env.js';
 import { sql } from './database/index.js';
@@ -16,7 +17,9 @@ async function startServer() {
     console.info(`WealthRise API listening on port ${env.PORT}`);
   });
 
+  // Hosts stop the old server when deploying a new one. Requests in progress finish first, but not forever.
   const shutdown = () => {
+    setTimeout(() => process.exit(1), 10_000).unref();
     server.close(() => {
       void sql.end().then(() => {
         process.exitCode = 0;
