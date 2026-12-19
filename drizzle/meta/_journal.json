@@ -92,6 +92,13 @@
       "when": 1797463803489,
       "tag": "0012_challenge_growth",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797668533491,
+      "tag": "0013_login_lockout",
+      "breakpoints": true
     }
   ]
 }

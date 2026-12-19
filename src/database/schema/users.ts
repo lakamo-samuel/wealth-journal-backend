@@ -1,4 +1,4 @@
-import { pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
+import { integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
 
 export const appearanceMode = pgEnum('appearance_mode', ['light', 'dark', 'system']);
 
@@ -11,6 +11,10 @@ export const users = pgTable(
     /** A small square JPEG as a data URI, or the name of one of the app's avatars. */
     avatar: text('avatar'),
     passwordHash: varchar('password_hash', { length: 255 }).notNull(),
+    /** Wrong passwords in a row; reset by signing in or resetting the password. */
+    failedLoginCount: integer('failed_login_count').notNull().default(0),
+    /** Sign-in is refused until then, after too many wrong passwords in a row. */
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },

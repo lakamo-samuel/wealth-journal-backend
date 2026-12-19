@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { login as signIn } from '../src/modules/auth/auth.service.js';
+import type { HttpError } from '../src/utils/http-error.js';
 import { createAccount, login, password, refresh, request, uniqueEmail, useApi } from './helpers.js';
 
 useApi();
@@ -48,5 +50,28 @@ describe('sessions', () => {
     const { tokens } = await createAccount();
     expect((await request('POST', '/auth/logout', { refreshToken: tokens.refreshToken })).status).toBeLessThan(300);
     expect((await refresh(tokens.refreshToken)).status).toBe(401);
+  });
+});
+
+// Called directly rather than over HTTP, where the per-address sign-in limit would step in first.
+describe('repeated wrong passwords', () => {
+  const attempt = (email: string, withPassword: string) => signIn({ email, password: withPassword }).then(() => 'signed in', (error: HttpError) => error.code);
+
+  it('lock the account for a while, and a correct password then still waits', async () => {
+    const { user } = await createAccount();
+    for (let tries = 0; tries < 5; tries += 1) expect(await attempt(user.email, 'not the password')).toBe('INVALID_CREDENTIALS');
+    expect(await attempt(user.email, password)).toBe('ACCOUNT_LOCKED');
+  });
+
+  it('are forgotten after a successful sign-in', async () => {
+    const { user } = await createAccount();
+    for (let tries = 0; tries < 4; tries += 1) await attempt(user.email, 'not the password');
+    expect(await attempt(user.email, password)).toBe('signed in');
+    for (let tries = 0; tries < 4; tries += 1) await attempt(user.email, 'not the password');
+    expect(await attempt(user.email, password)).toBe('signed in');
+  });
+
+  it('answer the same for an unknown email', async () => {
+    expect(await attempt('nobody-here@example.com', 'whatever password')).toBe('INVALID_CREDENTIALS');
   });
 });

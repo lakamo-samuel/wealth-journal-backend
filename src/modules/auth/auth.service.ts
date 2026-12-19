@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 
 import bcrypt from 'bcryptjs';
-import { and, desc, eq, gt, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
 
 import { env } from '../../config/env.js';
@@ -175,14 +175,39 @@ export async function register(input: RegisterInput) {
   }
 }
 
+const maxFailedLogins = 5;
+const lockMinutes = 15;
+// Compared against when the email is unknown, so that answering takes as long either way and does not reveal
+// which emails have accounts.
+const unknownUserHash = bcrypt.hashSync('not a real password', 10);
+
 export async function login(input: LoginInput) {
   const email = input.email.toLowerCase();
   const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  const passwordMatches = await bcrypt.compare(input.password, user?.passwordHash ?? unknownUserHash);
+  if (!user) throw new HttpError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
 
-  if (!user || !(await bcrypt.compare(input.password, user.passwordHash))) {
+  if (user.lockedUntil && user.lockedUntil > new Date()) {
+    const minutes = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000);
+    throw new HttpError(429, 'ACCOUNT_LOCKED', `Too many wrong passwords. Try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}, or reset your password.`);
+  }
+
+  if (!passwordMatches) {
+    // Counted in the database itself, so attempts made at the same moment cannot slip past the limit.
+    const [counted] = await db
+      .update(users)
+      .set({ failedLoginCount: sql`${users.failedLoginCount} + 1` })
+      .where(eq(users.id, user.id))
+      .returning({ failedLoginCount: users.failedLoginCount });
+    if (counted.failedLoginCount >= maxFailedLogins) {
+      await db.update(users).set({ failedLoginCount: 0, lockedUntil: new Date(Date.now() + lockMinutes * 60_000) }).where(eq(users.id, user.id));
+    }
     throw new HttpError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
   }
 
+  if (user.failedLoginCount || user.lockedUntil) {
+    await db.update(users).set({ failedLoginCount: 0, lockedUntil: null }).where(eq(users.id, user.id));
+  }
   return startSession(db, user);
 }
 
@@ -259,7 +284,8 @@ export async function resetPassword(input: ResetPasswordInput) {
     }
 
     const passwordHash = await bcrypt.hash(input.password, passwordCost);
-    await transaction.update(users).set({ passwordHash, updatedAt: now }).where(eq(users.id, user.id));
+    // A reset proves who they are, so it also lifts any lock from wrong passwords.
+    await transaction.update(users).set({ passwordHash, failedLoginCount: 0, lockedUntil: null, updatedAt: now }).where(eq(users.id, user.id));
     await transaction
       .update(passwordResetCodes)
       .set({ usedAt: now })
