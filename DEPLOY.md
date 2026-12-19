@@ -54,3 +54,14 @@ The database holds everyone's records, so before inviting anyone:
 2. Build the website with `NEXT_PUBLIC_API_URL=https://<your-api>/api/v1`.
 3. Build the app with `EXPO_PUBLIC_API_URL` set to the same address (see `frontend/docs/launch.md`).
 4. Create featured challenges with `pnpm challenges:public` from a machine that has the production `DATABASE_URL`.
+
+## The website's waitlist
+
+People who join the waitlist on the website are kept in the `waitlist_signups` table. From a machine with the
+production `DATABASE_URL`:
+
+- `pnpm waitlist:export > waitlist.csv` downloads everyone, oldest first, for your launch email.
+- `pnpm waitlist:remove --email someone@example.com` takes someone off when they ask.
+
+The Privacy Policy promises to delete these addresses once people have been told the app is available, so clear the
+table after the launch email has gone out.

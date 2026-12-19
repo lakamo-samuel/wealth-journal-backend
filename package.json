@@ -13,6 +13,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "challenges:public": "tsx src/scripts/create-public-challenge.ts",
+    "waitlist:export": "tsx src/scripts/waitlist.ts export",
+    "waitlist:remove": "tsx src/scripts/waitlist.ts remove",
     "db:migrate:deploy": "node dist/database/migrate.js"
   },
   "dependencies": {

@@ -5,7 +5,7 @@ const environmentSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.string().url(),
-  CORS_ORIGINS: z.string().default('http://localhost:8081'),
+  CORS_ORIGINS: z.string().default('http://localhost:8081,http://localhost:3001'),
   /**
    * How many proxies sit in front of the server, such as a hosting platform's load balancer. Without it every
    * request seems to come from the proxy, so rate limits would be shared by all users. 0 when run directly.
